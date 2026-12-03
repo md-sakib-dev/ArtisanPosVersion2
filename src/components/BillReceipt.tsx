@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { BillItem, BillSaleData, BillStoreInfo } from "../utils/billReceipt";
+import CreditSlipSheet, { type CreditSlipData } from "./CreditSlipSheet";
 
 // ======================================================
 // TYPES
@@ -17,6 +18,8 @@ interface BillReceiptProps {
   giftCopy?: boolean;
   /** Called after the print dialog closes so the caller can unmount. */
   onClose?: () => void;
+  /* Refund credit slip: printed as a second page of the same print job. */
+  creditSlip?: CreditSlipData | null;
 }
 
 // ======================================================
@@ -105,6 +108,21 @@ const PRINT_STYLES = `
     height: 0;
   }
 
+  /* Refund credit slip is printed full width on its own page. */
+  #bill-print-root .bill-slip-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  #bill-print-root .bill-slip-hr {
+    border-color: #000 !important;
+  }
+
   @page {
     margin: 5mm;
   }
@@ -120,13 +138,22 @@ function SummaryRow({
   value,
   strong = false,
   hideValue = false,
+  alwaysShow = false,
 }: {
   label: string;
   value: number;
   strong?: boolean;
   /* Gift copy: the label stays, the amount is left blank. */
   hideValue?: boolean;
+  /* Keep the row on the bill even when its amount is 0. */
+  alwaysShow?: boolean;
 }) {
+  /* A zero row is left off the printed bill entirely, except for rows that
+     are always printed (Change). */
+  if (!alwaysShow && (Number(value) || 0) === 0) {
+    return null;
+  }
+
   return (
     <div
       className={`flex items-baseline justify-between gap-2 ${
@@ -151,6 +178,7 @@ export default function BillReceipt({
   autoPrint = false,
   giftCopy = false,
   onClose,
+  creditSlip = null,
 }: BillReceiptProps) {
   /* Auto-print once the sheet has painted. */
   useEffect(() => {
@@ -378,6 +406,7 @@ export default function BillReceipt({
             label="Change:"
             value={saleData.changeAmount}
             strong
+            alwaysShow
             hideValue={hideAmounts}
           />
 
@@ -425,6 +454,13 @@ export default function BillReceipt({
           <div className="bill-page-break" />
           {buildSheet(true)}
         </>
+      )}
+
+      {/* A slip refund gets the refund receipt on its own page of the same
+          print job, so both always come out together. */}
+      {creditSlip && !giftCopy && <div className="bill-page-break" />}
+      {creditSlip && (
+        <CreditSlipSheet slip={creditSlip} storeInfo={storeInfo} />
       )}
 
       <style>{PRINT_STYLES}</style>

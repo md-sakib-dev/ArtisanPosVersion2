@@ -15,6 +15,9 @@ export interface TempSalesItemDto {
   fullName: string;
   salesPrice: number;
   vatPercent: number;
+  discountPercent: number;
+  /** False when the product may not take an invoice-level discount. */
+  allowInvoiceDiscount?: boolean;
 }
 export interface TempSalesInfoGetResponse {
   success: boolean;
@@ -35,6 +38,23 @@ interface RawTempSalesResponse {
   data?: TempSalesItemDto[] | { items?: TempSalesItemDto[] } | null;
 }
 
+/* allowInvoiceDiscount arrives as a real boolean, sometimes as its text. */
+const readAllowInvoiceDiscount = (
+  row: Record<string, unknown>
+): boolean | undefined => {
+  const raw = row.allowInvoiceDiscount;
+
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+
+  return String(raw).toLowerCase() === "true";
+};
+
 /** Map one raw row to TempSalesItemDto (tolerant of field drift). */
 const mapTempSalesItem = (
   row: Record<string, unknown>
@@ -49,6 +69,10 @@ const mapTempSalesItem = (
   fullName: String(row.fullName ?? row.productName ?? ""),
   salesPrice: Number(row.salesPrice ?? row.unitPrice ?? 0),
   vatPercent: Number(row.vatPercent ?? row.vat ?? 0),
+  discountPercent: Number(
+    row.discountPercent ?? row.discPercent ?? row.disc ?? 0
+  ),
+  allowInvoiceDiscount: readAllowInvoiceDiscount(row),
 });
 
 /** Normalize the temp-sales endpoint shapes (bare array / wrapper / paged). */
@@ -129,6 +153,28 @@ export const postTempSalesInfo = async (
 };
 
 /* ------------------------------------------------------------------ */
+/* DELETE /api/RegularSales/temp-sales-info/{branchId}/{counterId}/    */
+/*        {barcode}                                                    */
+/*                                                                     */
+/* Drops one line from the server-side copy of the running sale, fired */
+/* when the cashier removes that product from the sale table.          */
+/* ------------------------------------------------------------------ */
+
+/** DELETE /api/RegularSales/temp-sales-info/{branchId}/{counterId}/{barcode}. */
+export const deleteTempSalesInfo = async (
+  branchId: number,
+  counterId: number,
+  barcode: string
+): Promise<RegularSaleResponse> => {
+  const response = await api.delete<RegularSaleResponse>(
+    `RegularSales/temp-sales-info/${branchId}/${counterId}/${encodeURIComponent(
+      barcode
+    )}`
+  );
+  return response.data;
+};
+
+/* ------------------------------------------------------------------ */
 /* POST /api/RegularSales — final save                                 */
 /* ------------------------------------------------------------------ */
 
@@ -156,6 +202,8 @@ export interface RegularSaleMasterDto {
   changeAmt: number;
   changeType: string;
   changeRefNo: string;
+  /** Only sent when an exchanged return is credited on the sale. */
+  returnRequestNo?: string;
 }
 
 export interface RegularSaleDetailDto {
@@ -349,9 +397,13 @@ export interface PausedInvoiceDetailDto {
   qty: number;
   shortName: string;
   fullName: string;
-  salesPrice: number;
+    salesPrice: number;
   vatPercent: number;
+  discountPercent: number;
+  /** False when the product may not take an invoice-level discount. */
+  allowInvoiceDiscount?: boolean;
 }
+
 
 export interface PausedInvoiceDetailResponse {
   success: boolean;
@@ -373,6 +425,10 @@ const mapPausedInvoiceDetail = (
   fullName: String(row.fullName ?? row.productName ?? ""),
   salesPrice: Number(row.salesPrice ?? row.unitPrice ?? 0),
   vatPercent: Number(row.vatPercent ?? row.vat ?? 0),
+  discountPercent: Number(
+    row.discountPercent ?? row.discPercent ?? row.disc ?? 0
+  ),
+  allowInvoiceDiscount: readAllowInvoiceDiscount(row),
 });
 
 /* Normalize bare-array / wrapper shapes into one response. */

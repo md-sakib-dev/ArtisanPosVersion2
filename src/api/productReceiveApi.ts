@@ -30,6 +30,49 @@ export interface ProductReceiveDetail {
 }
 
 /* ================================================================
+   DELIVERY TYPES
+================================================================ */
+
+/** One option of GET /api/Dropdown/delivery-types. */
+export interface DeliveryTypeOption {
+  /** Code sent back with a load, e.g. FACTORY / STOCK_TRANSFER. */
+  value: string;
+  /** Label shown in the dropdown, e.g. Factory / STOCK Transfer. */
+  text: string;
+}
+
+interface DeliveryTypesRawResponse {
+  success?: boolean;
+  message?: string;
+  data?: DeliveryTypeOption[] | null;
+}
+
+/**
+ * GET /api/Dropdown/delivery-types
+ *
+ * Returns the delivery types used by the Delivery Type dropdown.
+ */
+export const getDeliveryTypes =
+  async (): Promise<DeliveryTypeOption[]> => {
+    const response = await api.get<DeliveryTypesRawResponse>(
+      "Dropdown/delivery-types"
+    );
+
+    const body = response.data;
+
+    if (!Array.isArray(body?.data)) {
+      return [];
+    }
+
+    return body.data
+      .map((option) => ({
+        value: String(option.value ?? "").trim(),
+        text: String(option.text ?? option.value ?? "").trim(),
+      }))
+      .filter((option) => option.value !== "");
+  };
+
+/* ================================================================
    GET PENDING CHALLANS
 ================================================================ */
 
@@ -97,10 +140,11 @@ export interface ProductReceiveDetailsResponse {
 export const getProductReceiveByReference = async (
   referenceNumber: string
 ): Promise<ProductReceiveDetailsResponse> => {
+
   const response = await api.get<ByReferenceRawResponse>(
     `ProductReceives/by-reference/${encodeURIComponent(referenceNumber)}`
   );
-
+console.log("getProductReceiveByReference response body:", response.data);
   const body = response.data;
 
   return {

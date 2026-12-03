@@ -20,9 +20,11 @@ import {
 } from "react";
 
 import {
+  getDeliveryTypes,
   getPendingChallans,
   getProductReceiveByReference,
   receiveChalan,
+  type DeliveryTypeOption,
   type PendingChallan,
   type ProductReceiveDetail,
 } from "../../api/productReceiveApi";
@@ -534,6 +536,9 @@ function ProductReceive() {
   const [deliveryType, setDeliveryType] =
     useState<string>("");
 
+  const [deliveryTypes, setDeliveryTypes] =
+    useState<DeliveryTypeOption[]>([]);
+
   const [orderNo, setOrderNo] =
     useState("");
 
@@ -668,28 +673,84 @@ function ProductReceive() {
 
 
   /* ==============================================================
+     LOAD DELIVERY TYPES
+  ============================================================== */
+
+  const loadDeliveryTypes = useCallback(
+    async () => {
+      try {
+        const options =
+          await getDeliveryTypes();
+
+        setDeliveryTypes(options);
+
+      } catch (error) {
+        console.error(
+          "Failed to load delivery types:",
+          error
+        );
+
+        setDeliveryTypes([]);
+      }
+    },
+    []
+  );
+
+
+  /* ==============================================================
      INITIAL API LOAD
   ============================================================== */
 
   useEffect(() => {
     loadPendingChallans();
-  }, [loadPendingChallans]);
+    loadDeliveryTypes();
+  }, [loadPendingChallans, loadDeliveryTypes]);
 
 
   /* ==============================================================
-     DELIVERY TYPE OPTIONS
+     DELIVERY TYPE OPTIONS — GET /Dropdown/delivery-types
   ============================================================== */
 
-  const deliveryTypeOptions = Array.from(
-    new Set(
-      pendingChallans
-        .map(
-          (challan) =>
+  const deliveryTypeOptions = deliveryTypes;
+
+  /*
+   * The dropdown is keyed by a code (FACTORY / STOCK_TRANSFER),
+   * while a pending challan only carries the label ("Factory" /
+   * "STOCK Transfer"). Compare both with punctuation removed.
+   */
+  const normalizeKey = (value: string) =>
+    (value ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+  const findDeliveryTypeValue = (
+    productInType: string
+  ) => {
+    const key = normalizeKey(productInType);
+
+    return (
+      deliveryTypes.find(
+        (option) =>
+          normalizeKey(option.value) === key ||
+          normalizeKey(option.text) === key
+      )?.value ?? ""
+    );
+  };
+
+  const selectedDeliveryTypeText =
+    deliveryTypes.find(
+      (option) => option.value === deliveryType
+    )?.text ?? "";
+
+  /* The pending list follows the delivery type picked above. */
+  const visiblePendingChallans = deliveryType
+    ? pendingChallans.filter(
+        (challan) =>
+          findDeliveryTypeValue(
             challan.productInType
-        )
-        .filter(Boolean)
-    )
-  );
+          ) === deliveryType
+      )
+    : pendingChallans;
 
 
   /* ==============================================================
@@ -698,15 +759,20 @@ function ProductReceive() {
 
   const loadChallan = async (
     challan: PendingChallan
-  ) => {
+  ): Promise<boolean> => {
 
     try {
 
       setIsLoadingProducts(true);
 
-      setDeliveryType(
-        challan.productInType
-      );
+      const matchedDeliveryType =
+        findDeliveryTypeValue(
+          challan.productInType
+        );
+
+      if (matchedDeliveryType) {
+        setDeliveryType(matchedDeliveryType);
+      }
 
       setOrderNo(
         challan.referenceNumber
@@ -737,13 +803,26 @@ function ProductReceive() {
 
         showToast(
           response.message ||
-            "Failed to load product details",
+            "Unable to retrieve products for this order no.",
           "error"
         );
 
         setItems([]);
 
-        return;
+        return false;
+      }
+
+      if (response.data.length === 0) {
+
+        showToast(
+          response.message ||
+            "No products found for this order no.",
+          "error"
+        );
+
+        setItems([]);
+
+        return false;
       }
 
       /*
@@ -758,9 +837,11 @@ function ProductReceive() {
         response.data.map((item) => ({
           ...item,
           receivedQty:
-            Number(item.receivedQty) || 0,
+            Number(item.challanQty) || 0,
         }))
       );
+
+      return true;
 
     } catch (error) {
 
@@ -770,11 +851,13 @@ function ProductReceive() {
       );
 
       showToast(
-        "Failed to load challan details",
+        "Unable to retrieve products for this order no.",
         "error"
       );
 
       setItems([]);
+
+      return false;
 
     } finally {
 
@@ -793,6 +876,16 @@ function ProductReceive() {
     const order =
       orderNo.trim();
 
+    if (!deliveryType) {
+
+      showToast(
+        "Select a delivery type first",
+        "error"
+      );
+
+      return;
+    }
+
     if (!order) {
 
       showToast(
@@ -803,6 +896,11 @@ function ProductReceive() {
       return;
     }
 
+    /*
+     * A pending challan carries the sender remarks, so use it when
+     * the order no. is in that list. Otherwise the order is loaded
+     * straight from the by-reference API.
+     */
     const match =
       pendingChallans.find(
         (challan) =>
@@ -811,22 +909,26 @@ function ProductReceive() {
           order.toLowerCase()
       );
 
-    if (!match) {
+    const target: PendingChallan =
+      match ?? {
+        referenceNumber: order,
+        productInType:
+          selectedDeliveryTypeText ||
+          deliveryType,
+        inDate: "",
+        senderRemarks: null,
+      };
+
+    const loaded =
+      await loadChallan(target);
+
+    if (loaded) {
 
       showToast(
-        "No pending challan found for this order no.",
-        "error"
+        `Order ${order} loaded`,
+        "success"
       );
-
-      return;
     }
-
-    await loadChallan(match);
-
-    showToast(
-      `Challan ${match.referenceNumber} loaded`,
-      "success"
-    );
   };
 
 
@@ -860,12 +962,16 @@ function ProductReceive() {
 
     setIsModalOpen(false);
 
-    await loadChallan(challan);
+    const loaded =
+      await loadChallan(challan);
 
-    showToast(
-      `Challan ${challan.referenceNumber} loaded`,
-      "success"
-    );
+    if (loaded) {
+
+      showToast(
+        `Challan ${challan.referenceNumber} loaded`,
+        "success"
+      );
+    }
   };
 
 
@@ -873,32 +979,23 @@ function ProductReceive() {
      RECEIVED QUANTITY
   ============================================================== */
 
-  const handleReceivedQty = (
-    productId: number,
-    value: string
-  ) => {
+  const handleReceivedQty = (productId: number, value: string) => {
+  const parsed = Number(value) || 0;
 
-    const quantity =
-      Math.max(
-        0,
-        Number(value) || 0
-      );
+  setItems((previousItems) =>
+    previousItems.map((item) => {
+      if (item.productId !== productId) return item;
 
-    setItems(
-      (previousItems) =>
-        previousItems.map(
-          (item) =>
-            item.productId ===
-            productId
-              ? {
-                  ...item,
-                  receivedQty:
-                    quantity,
-                }
-              : item
-        )
-    );
-  };
+      const maxQty = Math.max(0, item.challanQty);
+      const clampedQty = Math.min(Math.max(0, parsed), maxQty);
+
+      return {
+        ...item,
+        receivedQty: clampedQty,
+      };
+    })
+  );
+};
 
 
   /* ==============================================================
@@ -1332,10 +1429,10 @@ function ProductReceive() {
               {deliveryTypeOptions.map(
                 (option) => (
                   <option
-                    key={option}
-                    value={option}
+                    key={option.value}
+                    value={option.value}
                   >
-                    {option}
+                    {option.text}
                   </option>
                 )
               )}
@@ -1806,8 +1903,9 @@ function ProductReceive() {
                             <input
                               type="number"
                               min={0}
+                              max={item.challanQty}
                               value={
-                                item.receivedQty
+                                item.receivedQty ?? ""
                               }
                               onChange={(e) =>
                                 handleReceivedQty(
@@ -1817,7 +1915,7 @@ function ProductReceive() {
                               }
                               className="
                                 h-7
-                                w-16
+                                w-20
                                 rounded-md
                                 border
                                 border-[#DDE5DF]
@@ -2159,7 +2257,7 @@ function ProductReceive() {
 
       <PendingChallanModal
         open={isModalOpen}
-        challans={pendingChallans}
+        challans={visiblePendingChallans}
         loading={isLoadingChallans}
         onClose={() =>
           setIsModalOpen(false)
