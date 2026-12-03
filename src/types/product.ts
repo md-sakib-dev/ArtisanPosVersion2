@@ -13,6 +13,10 @@ export interface MasterProduct {
   disc: number;
   vat: number;
   productDescription: string;
+  /** Stock on hand, when the lookup supplied it. */
+  stockQuantity?: number;
+  /** False when the product may not take an invoice-level discount. */
+  allowInvoiceDiscount?: boolean;
 }
 export interface SlipCheckResponse {
   id: number;
@@ -36,9 +40,11 @@ export interface RegularSaleBarcodeProduct {
   barcode: string;
   shortName: string;
   fullName: string;
-  quantity: number;
+  stockQuantity: number;
   salesPrice: number;
   vatPercent: number;
+  discountPercent: number;
+  allowInvoiceDiscount?: boolean;
 }
 
 export interface RegularSaleBarcodeResponse {

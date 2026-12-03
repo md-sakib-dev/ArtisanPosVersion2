@@ -102,6 +102,98 @@ interface UpdateStatusRawResponse {
 }
 
 /* ================================================================
+   TYPES FOR APPROVED REQUESTS (SALES PAYMENT)
+================================================================ */
+
+export interface ApprovedRedeemRequest {
+  requestId: number;
+  redeemType: string;
+  redeemTypeName: string;
+  referenceNo: string;
+  contactNo: string;
+  amount: number;
+  requestBy: string;
+  requestTime: string;
+}
+
+const toApprovedRedeemRequest = (
+  raw: Record<string, unknown> | null | undefined
+): ApprovedRedeemRequest => ({
+  requestId: Number(raw?.requestId) || 0,
+  redeemType: raw?.redeemType ? String(raw.redeemType) : "",
+  redeemTypeName: raw?.redeemTypeName ? String(raw.redeemTypeName) : "",
+  referenceNo: raw?.referenceNo ? String(raw.referenceNo) : "",
+  contactNo: raw?.contactNo ? String(raw.contactNo) : "",
+  amount: Number(raw?.amount) || 0,
+  requestBy: raw?.requestBy ? String(raw.requestBy) : "",
+  requestTime: raw?.requestTime ? String(raw.requestTime) : "",
+});
+
+/* ================================================================
+   GET APPROVED REDEEM REQUESTS
+================================================================ */
+
+/**
+ * GET /api/RedeemRequests/approved
+ *
+ * Payable redeem requests (voucher / slip) that can be taken on a sale.
+ * The endpoint answers with a bare array, but the standard envelope is
+ * accepted too so a wrapping backend does not blank the list.
+ */
+export const getApprovedRedeemRequests = async (): Promise<
+  ApprovedRedeemRequest[]
+> => {
+  const response = await api.get<unknown>("RedeemRequests/approved");
+  const body = response.data;
+
+  const rows = Array.isArray(body)
+    ? body
+    : (body as { data?: unknown } | null)?.data;
+
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+
+  return rows
+    .filter((row): row is Record<string, unknown> => !!row && typeof row === "object")
+    .map(toApprovedRedeemRequest);
+};
+
+/* ================================================================
+   GET ONE REDEEM REQUEST DETAIL
+================================================================ */
+
+/**
+ * GET /api/RedeemRequests/{requestId}
+ *
+ * Detail of a single request: what the payment modal loads into its cart.
+ */
+export const getRedeemRequestDetail = async (
+  requestId: number
+): Promise<ApprovedRedeemRequest | null> => {
+  const response = await api.get<unknown>(`RedeemRequests/${requestId}`);
+  const body = response.data as
+    | (Record<string, unknown> & { success?: boolean; data?: unknown })
+    | null;
+
+  if (!body) {
+    return null;
+  }
+
+  if (body.success === false) {
+    return null;
+  }
+
+  /* Bare object or wrapped in the standard envelope. */
+  const row =
+    body.data && typeof body.data === "object"
+      ? (body.data as Record<string, unknown>)
+      : body;
+
+  return toApprovedRedeemRequest(row);
+};
+
+/* ================================================================
    GET PENDING REDEEM REQUESTS FOR APPROVAL
 ================================================================ */
 

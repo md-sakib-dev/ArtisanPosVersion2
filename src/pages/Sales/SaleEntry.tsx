@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import logo from "../../assets/logo.png"
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import {getProductByBarcode} from "../../api/productApi";
+import { getProductByBarcode } from "../../api/productApi";
 import { Link } from "react-router-dom";
 import type { MasterProduct } from "../../types/product";
 import CardPaymentModal from "../../components/CardPaymentModal";
@@ -40,6 +40,7 @@ import CustomerInfoModal from "../../components/CustomerInfoModal";
 import ExchangeModal from "../../components/ExchangeModal";
 import ResumeInvoiceModal from "../../components/ResumeInvoiceModal";
 import BillReceipt from "../../components/BillReceipt";
+import type { CreditSlipData } from "../../components/CreditSlipSheet";
 import {
   DEFAULT_STORE_INFO,
   formatReceiptDate,
@@ -57,6 +58,7 @@ import {
 import {
   createRegularSale,
   postTempSalesInfo,
+  deleteTempSalesInfo,
   getTempSalesInfo,
   type RegularSaleDetailDto,
   type RegularSalePayload,
@@ -77,6 +79,7 @@ import {
   toChannelDropdownOptions,
   type TransactionChannelOption,
 } from "../../api/transactionChannelApi";
+import { checkEmployeeId } from "../../api/userApi";
 import { useAuth } from "../../contexts/AuthContext";
 
 // ======================================================
@@ -186,6 +189,9 @@ const primaryButtonClass = `
   hover:bg-[#10673E]
   active:scale-[0.98]
 `;
+
+/* Stock, lookup and temp-sale warnings clear themselves after 2s. */
+const WARNING_AUTO_DISMISS_MS = 2000;
 
 // ======================================================
 // PAYMENT MODAL
@@ -483,6 +489,12 @@ const computeDiscountAmount = (
   return round2(Math.max(0, Math.min(raw, cap, baseAmount)));
 };
 
+/* The temp table refuses a product that is already on this counter. A repeat
+   scan of the same product is normal at the till, so that reply is not shown
+   as a sync warning. */
+const isDuplicateTempSaleMessage = (message: string): boolean =>
+  /already\s+exist/i.test(message);
+
 /* The temp table stores one row per scan, so the same product can arrive more
    than once. The till keeps a single line per product with a summed qty. */
 const mergeTempSaleRows = (rows: TempSalesItemDto[]): CartProduct[] => {
@@ -509,11 +521,12 @@ const mergeTempSaleRows = (rows: TempSalesItemDto[]): CartProduct[] => {
       size: "",
       color: null,
       unitPrice: row.salesPrice,
-      disc: 0,
+      disc: Number(row.discountPercent) || 0,
       vat: row.vatPercent,
       productDescription: "",
       qty: Number(row.qty) || 0,
       spCode: "",
+      allowInvoiceDiscount: row.allowInvoiceDiscount,
     });
   });
 
@@ -563,10 +576,15 @@ function SaleEntry() {
   const [isDiscountsLoading, setIsDiscountsLoading] = useState(true);
   const [discountsError, setDiscountsError] = useState<string | null>(null);
 
-  const [adjustment, setAdjustment] = useState<number>(0);
+  /* Kept as the raw text the cashier typed so "455." survives mid-entry;
+     the totals parse it with Number(). */
+  const [adjustment, setAdjustment] = useState<string>("");
   const [excAmount, setExcAmount] = useState<number>(0);
   /* VAT of the exchanged return, taken off the sale's VAT. */
   const [excVatAmount, setExcVatAmount] = useState<number>(0);
+  /* Return request number of the credited exchange — sent with the sale. */
+  const [exchangeReturnRequestNo, setExchangeReturnRequestNo] =
+    useState<string>("");
   const [isExchangeOpen, setIsExchangeOpen] = useState(false);
   /* Bumped when the till is cleared so the Exchange modal drops the return it
      had loaded for the finished sale. */
@@ -638,6 +656,8 @@ function SaleEntry() {
      or broken load never leaves the cashier staring at a blank till. */
   const [isTempLoading, setIsTempLoading] = useState(false);
   const [tempLoadError, setTempLoadError] = useState<string | null>(null);
+  /* Progress text while a resumed invoice is pushed through the temp table. */
+  const [tempLoadLabel, setTempLoadLabel] = useState<string | null>(null);
   const tempLoadAttemptRef = useRef(0);
   /* Set once the cashier starts a sale on this till — a late temp response
      must not overwrite what they have already scanned. */
@@ -648,7 +668,10 @@ function SaleEntry() {
     type: "success" | "error";
     message: string;
   } | null>(null);
-
+const [warning, setWarning] = useState<{
+  type:"warning";
+  message: string;
+} | null>(null);
   /* Change due to the customer, surfaced in a modal after a successful save. */
   const [changeModal, setChangeModal] = useState<{
     amount: number;
@@ -665,6 +688,9 @@ function SaleEntry() {
 
   /* CS No — reference number used when the change is paid by slip. */
   const [changeRefNo, setChangeRefNo] = useState("");
+
+  /* Refund credit slip, printed after the bill whenever a CS No is given. */
+  const [slipData, setSlipData] = useState<CreditSlipData | null>(null);
 
   const [isCustomerInfoOpen, setIsCustomerInfoOpen] = useState(false);
 
@@ -713,14 +739,14 @@ function SaleEntry() {
   //   );
 
   //   if (!foundProduct) {
-  //     alert("Product not found");
+  //     setWarning({ type: "warning", message: "Product not found." });
   //     return;
   //   }
 
   //   const quantity = Number(qtyInput);
 
   //   if (quantity <= 0) {
-  //     alert("Quantity must be greater than 0");
+  //     setWarning({ type: "warning", message: "Quantity must be greater than 0." });
   //     return;
   //   }
 
@@ -761,18 +787,77 @@ function SaleEntry() {
   // ====================================================
   // DELETE PRODUCT
   // ====================================================
+/* SP Code validation — GET /api/ApplicationUsers/check-employee-id/{employeeId}/{branchId}. */
+const handleCheckEmployee = async (): Promise<boolean> => {
+  const employeeId = spCodeInput.trim();
+
+  if (!employeeId) {
+    setWarning({
+      type: "warning",
+      message: "Employee ID is required when SP Code is enabled.",
+    });
+    return false;
+  }
+
+  if (!myBranchId) {
+    setWarning({
+      type: "warning",
+      message: "Branch is missing \u2014 unable to validate the employee ID.",
+    });
+    return false;
+  }
+
+  try {
+    const result = await checkEmployeeId(employeeId, myBranchId);
+
+    /* The endpoint answers with the standard envelope; an explicit
+       `data: false` counts as invalid too. */
+    if (!result.success || result.data === false) {
+      setWarning({
+        type: "warning",
+        message:
+          result.message || `Employee ID "${employeeId}" is not valid.`,
+      });
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    console.error("Employee ID check error:", error);
+    setWarning({
+      type: "warning",
+      message:
+        classifyApiError(error)?.message ??
+        "Unable to validate the employee ID.",
+    });
+    return false;
+  }
+};
+
 const handleAddProduct = async () => {
   const barcode = barcodeInput.trim();
 
   if (!barcode) {
-    alert("Please enter a barcode");
+    setWarning({
+      type: "warning",
+      message: "Please enter a barcode.",
+    });
     return;
   }
 
   const quantity = Number(qtyInput);
 
   if (quantity <= 0) {
-    alert("Quantity must be greater than 0");
+    setWarning({
+      type: "warning",
+      message: "Quantity must be greater than 0.",
+    });
+    return;
+  }
+
+  /* SP Code carries the salesperson's employee ID: it must be valid for this
+     branch before the line can go into the cart. */
+  if (isSpEnabled && !(await handleCheckEmployee())) {
     return;
   }
 
@@ -780,7 +865,34 @@ const handleAddProduct = async () => {
     const foundProduct = await getProductByBarcode(barcode);
 
     if (!foundProduct) {
-      alert("Product not found");
+      setWarning({
+        type: "warning",
+        message: "Product not found.",
+      });
+      return;
+    }
+
+    /* Stock gate: the quantity being added (plus whatever of this product
+       is already on the till) must fit in the stockQuantity the barcode
+       lookup returned. Anything over it is refused with a warning instead
+       of overselling. */
+    const stockQuantity = foundProduct.stockQuantity;
+
+    const qtyAlreadyInCart = products
+      .filter((product) => product.barcode === foundProduct.barcode)
+      .reduce((total, product) => total + product.qty, 0);
+
+    if (
+      typeof stockQuantity === "number" &&
+      qtyAlreadyInCart + quantity > stockQuantity
+    ) {
+      setWarning({
+        type: "warning",
+        message:
+          qtyAlreadyInCart > 0
+            ? `Quantity not sufficient \u2014 only ${stockQuantity} in stock and ${qtyAlreadyInCart} already in the cart.`
+            : `Quantity not sufficient \u2014 only ${stockQuantity} in stock.`,
+      });
       return;
     }
 
@@ -800,17 +912,21 @@ const handleAddProduct = async () => {
 
       if (syncResult?.success === false) {
         setSyncWarning(
-          syncResult.message || "Temp sale sync failed for this product.",
+          isDuplicateTempSaleMessage(syncResult.message ?? "")
+            ? null
+            : syncResult.message || "Temp sale sync failed for this product.",
         );
       } else {
         setSyncWarning(null);
       }
     } catch (error) {
       console.error("Temp sales info error:", error);
-      setSyncWarning(
+
+      const message =
         classifyApiError(error)?.message ??
-          "Temp sale sync failed for this product.",
-      );
+        "Temp sale sync failed for this product.";
+
+      setSyncWarning(isDuplicateTempSaleMessage(message) ? null : message);
     }
 
     /* From here on the cart belongs to the cashier, not to the restore. */
@@ -852,8 +968,12 @@ const handleAddProduct = async () => {
     /* Ready for the next scan. */
     barcodeInputRef.current?.focus();
   } catch (error) {
-    console.error("Error fetching product:", error);
-    alert("Unable to retrieve product");
+    //console.error("Error fetching product:", error);
+    setWarning({
+      type: "warning",
+      message:
+        classifyApiError(error)?.message ?? "Unable to retrieve product.",
+    });
   }
 };
 
@@ -865,7 +985,10 @@ const handleAddProduct = async () => {
     const phone = phoneNumber.trim();
 
     if (!phone) {
-      alert("Please enter a customer phone number");
+      setWarning({
+        type: "warning",
+        message: "Please enter a customer phone number.",
+      });
       return;
     }
 
@@ -875,7 +998,10 @@ const handleAddProduct = async () => {
       const customer = await getCustomerByPhone(phone);
 
       if (!customer) {
-        alert("Customer not found");
+        setWarning({
+          type: "warning",
+          message: "Customer not found.",
+        });
         return;
       }
 
@@ -883,7 +1009,11 @@ const handleAddProduct = async () => {
       setIsCustomerInfoOpen(true);
     } catch (error) {
       console.error("Error fetching customer:", error);
-      alert("Unable to retrieve customer");
+      setWarning({
+        type: "warning",
+        message:
+          classifyApiError(error)?.message ?? "Unable to retrieve customer.",
+      });
     } finally {
       setIsCustomerLoading(false);
     }
@@ -897,8 +1027,12 @@ const handleAddProduct = async () => {
     setDeleteAuthOpen(true);
   };
 
-  const handleDeleteConfirm = () => {
+  const handleDeleteConfirm = async () => {
     if (deletePassword === DELETE_PASSWORD && deleteProductId !== null) {
+      const deletedProduct = products.find(
+        (product) => product.id === deleteProductId,
+      );
+
       setProducts((previousProducts) =>
         previousProducts
           .map((product) =>
@@ -912,6 +1046,35 @@ const handleAddProduct = async () => {
       setDeleteProductId(null);
       setDeletePassword("");
       setDeleteError(false);
+
+      /* The temp sale holds a server-side copy of this line, so a line that
+         has left the till has to leave that copy too. A failure is reported
+         but must not put the row back: the cashier already removed it. */
+      if (deletedProduct && deletedProduct.qty <= 1) {
+        try {
+          const result = await deleteTempSalesInfo(
+            user?.branchId ?? 0,
+            user?.counterId ?? 0,
+            deletedProduct.barcode,
+          );
+
+          if (result?.success === false) {
+            setWarning({
+              type: "warning",
+              message:
+                result.message ||
+                "Unable to remove the product from the temp sale.",
+            });
+          }
+        } catch (error) {
+          setWarning({
+            type: "warning",
+            message:
+              classifyApiError(error)?.message ??
+              "Unable to remove the product from the temp sale.",
+          });
+        }
+      }
     } else {
       setDeleteError(true);
     }
@@ -930,6 +1093,28 @@ const handleAddProduct = async () => {
 
   const hasProductDiscount = products.some((product) => product.disc > 0);
 
+  /* A single line that does not allow an invoice discount blocks it for the
+     whole bill. Paying by voucher or slip rules it out as well. */
+  const hasInvoiceDiscountBlockedProduct = products.some(
+    (product) => product.allowInvoiceDiscount === false,
+  );
+
+  const hasVoucherOrSlipPayment =
+    voucherEntries.length > 0 || slipEntries.length > 0;
+
+  const isInvoiceDiscountAllowed =
+    !hasProductDiscount &&
+    !hasInvoiceDiscountBlockedProduct &&
+    !hasVoucherOrSlipPayment;
+
+  const invoiceDiscountDisabledReason = hasProductDiscount
+    ? "Invoice discount is unavailable when a product already carries a discount."
+    : hasInvoiceDiscountBlockedProduct
+      ? "Invoice discount is not allowed for a product in the cart."
+      : hasVoucherOrSlipPayment
+        ? "Invoice discount is unavailable when paying by voucher or slip."
+        : null;
+
   const grossTotal = products.reduce(
     (total, product) => total + product.qty * product.unitPrice,
     0,
@@ -943,19 +1128,26 @@ const handleAddProduct = async () => {
 
   const productTotal = grossTotal - productDiscount;
 
+  /* While the invoice discount is blocked the selection counts as none, so
+     neither the field nor the payload keeps a discount picked earlier. */
+  const effectiveDiscountId = isInvoiceDiscountAllowed
+    ? selectedDiscountId
+    : 0;
+
   /* Discount picked from GET /api/Discounts (null = none picked). */
   const selectedDiscount =
-    discounts.find((record) => record.discountId === selectedDiscountId) ??
+    discounts.find((record) => record.discountId === effectiveDiscountId) ??
     null;
 
-  const invoiceDiscountAmount = hasProductDiscount
-    ? 0
-    : computeDiscountAmount(productTotal, invoiceDiscount, selectedDiscount);
+  const invoiceDiscountAmount = isInvoiceDiscountAllowed
+    ? computeDiscountAmount(productTotal, invoiceDiscount, selectedDiscount)
+    : 0;
 
   /* The sale POST carries a percentage, so a fixed-amount discount is sent
      as the percentage it works out to on this basket. */
-  const invoiceDiscountPercent =
-    selectedDiscount && productTotal > 0
+  const invoiceDiscountPercent = !isInvoiceDiscountAllowed
+    ? 0
+    : selectedDiscount && productTotal > 0
       ? round2((invoiceDiscountAmount / productTotal) * 100)
       : invoiceDiscount;
 
@@ -974,11 +1166,12 @@ const handleAddProduct = async () => {
   const netPayableBeforeVat = productTotal - invoiceDiscountAmount;
 
   /* Exchange returns are credited against this sale, so the return amount
-     and its VAT come off the payable total. This is deliberately not clamped
-     at zero: when the credited return is worth more than the goods being
-     taken, the payable goes negative and that excess surfaces as Change owed
-     back to the customer. */
-  const netPayable = netPayableBeforeVat + netTotalVat - Number(excAmount);
+     and its VAT come off the payable total, along with the Adj value the
+     cashier typed. This is deliberately not clamped at zero: when the credit
+     and adjustment outweigh the goods being taken, the payable goes negative
+     and that excess surfaces as Change owed back to the customer. */
+  const netPayable =
+    netPayableBeforeVat + netTotalVat - Number(excAmount) - Number(adjustment);
 
   const totalQty = products.reduce((total, product) => total + product.qty, 0);
 
@@ -1009,15 +1202,16 @@ const handleAddProduct = async () => {
 
   /* Due is clamped at zero, but change is not: a negative payable (the
      exchange credit outweighs the sale) makes the whole excess fall out as
-     change, on top of whatever the customer handed over. */
+     change, on top of whatever the customer handed over. Adj is already
+     inside netPayable, so it is not subtracted again here. */
   const change =
     totalReceived > netPayable
-      ? Math.max(0, totalReceived - netPayable - Number(adjustment))
+      ? Math.max(0, totalReceived - netPayable)
       : 0;
 
   const due =
     totalReceived < netPayable
-      ? Math.max(0, netPayable - totalReceived - Number(adjustment))
+      ? Math.max(0, netPayable - totalReceived)
       : 0;
 
   // ====================================================
@@ -1045,12 +1239,17 @@ const handleAddProduct = async () => {
   /* Exchange modal → the loaded return's amount (product price after
      discount) is credited into Exc. Amt, and its VAT is credited against the
      sale's VAT. Both replace any earlier exchange rather than stacking. */
-  const handleExchange = (returnAmount: number, vatAmount: number) => {
+  const handleExchange = (
+    returnAmount: number,
+    vatAmount: number,
+    returnRequestNo: string,
+  ) => {
     const credit = Math.max(0, Number(returnAmount) || 0);
     const vatCredit = Math.max(0, Number(vatAmount) || 0);
 
     setExcAmount(r2Value(credit));
     setExcVatAmount(r2Value(vatCredit));
+    setExchangeReturnRequestNo(String(returnRequestNo ?? "").trim());
     setIsExchangeOpen(false);
   };
 
@@ -1059,6 +1258,7 @@ const handleAddProduct = async () => {
   const handleCancelExchange = () => {
     setExcAmount(0);
     setExcVatAmount(0);
+    setExchangeReturnRequestNo("");
   };
 
   /* Customer Info modal → the customer's discount percentage, applied to the
@@ -1200,7 +1400,7 @@ const handleAddProduct = async () => {
         invoiceDate: new Date().toISOString(),
         totalQty,
         totalProdPrice: r2(grossTotal),
-        discountId: selectedDiscountId,
+        discountId: effectiveDiscountId,
         discountPercent: r2(invoiceDiscountPercent),
         discountAmt: r2(productDiscount + invoiceDiscountAmount),
         adjustmentAmt: r2(Number(adjustment)),
@@ -1213,6 +1413,10 @@ const handleAddProduct = async () => {
         changeAmt: r2(change),
         changeType: refundType,
         changeRefNo: refundType === "Slip" ? changeRefNo.trim() : "",
+        /* Only an exchange puts a return request number on the sale. */
+        ...(exchangeReturnRequestNo || Number(excAmount) > 0
+          ? { returnRequestNo: exchangeReturnRequestNo }
+          : {}),
       },
       details: products.map(buildDetail),
       payments: paymentRows,
@@ -1230,10 +1434,12 @@ const handleAddProduct = async () => {
     setInvoiceDiscount(0);
     setSelectedDiscountId(0);
     setTempLoadError(null);
+    setTempLoadLabel(null);
     cartTouchedRef.current = false;
-    setAdjustment(0);
+    setAdjustment("");
     setExcAmount(0);
     setExcVatAmount(0);
+    setExchangeReturnRequestNo("");
     setExchangeResetKey((key) => key + 1);
     setCashInput("");
     setCashReceived(0);
@@ -1306,6 +1512,8 @@ const handleAddProduct = async () => {
     const changeType = refundType;
     const changeRef = changeRefNo;
     const printGiftCopy = isGiftBill;
+    const customerName = customerInfo?.customerName ?? "";
+    const customerPhone = phoneNumber.trim();
 
     try {
       const result = await createRegularSale(buildSalePayload());
@@ -1365,6 +1573,22 @@ const handleAddProduct = async () => {
       resetSale();
       setMfsModalResetKey((prev) => prev + 1); // Reset MFS modal state
       setSaveNotice({ type: "success", message: "Sale saved successfully." });
+     
+
+      /* A slip refund with its CS No also prints a refund-only receipt, as a
+         second page of the same print job as the bill. Always written, so a
+         slip from an earlier sale can never ride along with this one. */
+      setSlipData(
+        changeType === "Slip" && changeRef.trim()
+          ? {
+              creditSlipNo: changeRef.trim(),
+              name: customerName,
+              phone: customerPhone,
+              amount: r2(changeAmount),
+              createdTime: billSnapshot.date,
+            }
+          : null,
+      );
 
       /* Show the bill and auto-trigger the print dialog. */
       setBillData({
@@ -1455,13 +1679,25 @@ const handleAddProduct = async () => {
   // RESUME PAUSED INVOICE
   // ====================================================
 
-  /* Drop the fetched paused-invoice lines straight into the sale table,
-     mirroring the temp-sale mapping (the detail rows only carry a subset
-     of a full product, so the remaining fields get safe defaults). */
-  const handleResumeLoad = (
+  /* Resuming a paused invoice travels through the temp table: every paused
+     line is POSTed there first, then the cart is rebuilt from the temp table
+     itself — which also brings back whatever was already scanned on this till.
+     The paused lines are mapped locally as a fallback, so a backend that has
+     not caught up never leaves the cashier with an empty cart. */
+  const handleResumeLoad = async (
     items: PausedInvoiceDetailDto[],
     invoice: PausedInvoiceListItemDto,
   ) => {
+    const contact = invoice.customerContact?.trim() ?? "";
+
+    if (items.length === 0) {
+      setSaveNotice({
+        type: "error",
+        message: `Paused invoice ${invoice.invoiceNo} has no products.`,
+      });
+      return;
+    }
+
     const mappedProducts: CartProduct[] = items.map((item) => ({
       id: item.productId,
       barcode: item.barcode,
@@ -1474,26 +1710,84 @@ const handleAddProduct = async () => {
       size: "",
       color: null,
       unitPrice: item.salesPrice,
-      disc: 0,
+      disc: Number(item.discountPercent) || 0,
       vat: item.vatPercent,
       productDescription: "",
       qty: item.qty,
       spCode: "",
+      allowInvoiceDiscount: item.allowInvoiceDiscount,
     }));
 
-    cartTouchedRef.current = true;
+    setIsResumeModalOpen(false);
 
-    setProducts(mappedProducts);
+    /* No till identity → nothing can be synced, so the lines go straight in. */
+    if (!myBranchId) {
+      cartTouchedRef.current = true;
+      setProducts(mappedProducts);
 
-    if (invoice.customerContact) {
-      setPhoneNumber(invoice.customerContact);
+      if (contact) {
+        setPhoneNumber(contact);
+      }
+
+      setSaveNotice({
+        type: "success",
+        message: `Paused invoice ${invoice.invoiceNo} loaded.`,
+      });
+      return;
     }
 
-    setIsResumeModalOpen(false);
-    setSaveNotice({
-      type: "success",
-      message: `Paused invoice ${invoice.invoiceNo} loaded.`,
-    });
+    setIsTempLoading(true);
+    setTempLoadError(null);
+    setTempLoadLabel("Moving the paused invoice through the temp table...");
+
+    try {
+      for (const item of items) {
+        const result = await postTempSalesInfo({
+          branchId: myBranchId,
+          counterId,
+          userName: user?.username ?? "",
+          productId: item.productId,
+          barcode: item.barcode,
+          qty: item.qty,
+          customerContact: contact,
+        });
+
+        if (result?.success === false) {
+          throw new Error(
+            result.message || "Temp sale sync failed for this product.",
+          );
+        }
+      }
+
+      const res = await getTempSalesInfo(myBranchId, counterId);
+
+      if (res.success === false) {
+        throw new Error(res.message || "Unable to load the saved temp sale.");
+      }
+
+      const rows = Array.isArray(res.data) ? res.data : [];
+
+      cartTouchedRef.current = true;
+      setProducts(rows.length > 0 ? mergeTempSaleRows(rows) : mappedProducts);
+
+      if (contact) {
+        setPhoneNumber(contact);
+      }
+
+      setSaveNotice({
+        type: "success",
+        message: `Paused invoice ${invoice.invoiceNo} loaded.`,
+      });
+    } catch (error) {
+      console.error("Resume paused invoice error:", error);
+      setTempLoadError(
+        classifyApiError(error)?.message ??
+          "Unable to load the paused invoice.",
+      );
+    } finally {
+      setIsTempLoading(false);
+      setTempLoadLabel(null);
+    }
   };
 
   /* Notices fade away on their own after 3 seconds. */
@@ -1503,6 +1797,24 @@ const handleAddProduct = async () => {
     const timeoutId = setTimeout(() => setSaveNotice(null), 3000);
     return () => clearTimeout(timeoutId);
   }, [saveNotice]);
+  useEffect(() => {
+    if(!warning) return;
+
+    const timeoutId = setTimeout(
+      () => setWarning(null),
+      WARNING_AUTO_DISMISS_MS,
+    );
+    return () => clearTimeout(timeoutId);
+  },[warning]);
+  useEffect(() => {
+    if (!syncWarning) return;
+
+    const timeoutId = setTimeout(
+      () => setSyncWarning(null),
+      WARNING_AUTO_DISMISS_MS,
+    );
+    return () => clearTimeout(timeoutId);
+  }, [syncWarning]);
 
   /* The action bar labels the button "Save [Alt+S]" — keep Alt+S and
      Ctrl+Enter working, alongside the cashier's other shortcuts. */
@@ -1602,6 +1914,7 @@ const handleAddProduct = async () => {
 
     setIsTempLoading(true);
     setTempLoadError(null);
+    setTempLoadLabel(null);
 
     try {
       for (let tryNo = 1; tryNo <= 2; tryNo += 1) {
@@ -1992,6 +2305,18 @@ const handleAddProduct = async () => {
           value={spCodeInput}
           disabled={!isSpEnabled}
           onChange={(e) => setSpCodeInput(e.target.value)}
+          onBlur={() => {
+            if (isSpEnabled && spCodeInput.trim()) {
+              void handleCheckEmployee();
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void handleCheckEmployee();
+              barcodeInputRef.current?.focus();
+            }
+          }}
           className="
             h-8 w-20 rounded-md
             border border-[#DDE5DF]
@@ -2073,13 +2398,26 @@ const handleAddProduct = async () => {
     <div className="flex-1">
       <Field label="Adj" icon={<Settings size={13} />}>
         <input
-          type="number"
-          value={adjustment === 0 ? "" : adjustment}
-          onChange={(e) =>
-            setAdjustment(
-              e.target.value === "" ? 0 : Number(e.target.value),
-            )
-          }
+          type="text"
+          inputMode="decimal"
+          value={adjustment}
+         onChange={(e) => {
+    const raw = e.target.value;
+
+    // Allow clearing the input completely
+    if (raw === "") {
+      setAdjustment("");
+      return;
+    }
+
+    // Strip any leading dots so we only work with digits/decimals, then prefix with "."
+    const cleaned = raw.replace(/^\.+/, "");
+
+    // Allow digits with at most one decimal point (e.g. "5", "25", "1.5")
+    if (/^\d*\.?\d*$/.test(cleaned)) {
+      setAdjustment(`.${cleaned}`);
+    }
+  }}
           className=" h-8
   w-17
   rounded-md
@@ -2102,10 +2440,10 @@ const handleAddProduct = async () => {
     <div className="flex-1">
       <Field label="Discount" icon={<Percent size={13} />}>
         <select
-          value={selectedDiscountId}
+          value={effectiveDiscountId}
           onChange={(e) => setSelectedDiscountId(Number(e.target.value))}
-          disabled={hasProductDiscount || isDiscountsLoading}
-          title={discountsError ?? undefined}
+          disabled={!isInvoiceDiscountAllowed || isDiscountsLoading}
+          title={invoiceDiscountDisabledReason ?? discountsError ?? undefined}
           className="
             h-8 w-full rounded-md
             border border-[#DDE5DF]
@@ -2116,11 +2454,13 @@ const handleAddProduct = async () => {
           "
         >
           <option value={0}>
-            {isDiscountsLoading
-              ? "Loading discounts..."
-              : invoiceDiscount > 0 && !selectedDiscount
-                ? String(invoiceDiscount) + "% (customer)"
-                : "No discount"}
+            {!isInvoiceDiscountAllowed
+              ? "Discount unavailable"
+              : isDiscountsLoading
+                ? "Loading discounts..."
+                : invoiceDiscount > 0 && !selectedDiscount
+                  ? String(invoiceDiscount) + "% (customer)"
+                  : "No discount"}
           </option>
 
           {discounts.map((record) => (
@@ -2156,7 +2496,9 @@ const handleAddProduct = async () => {
               )}
 
               <span className="min-w-0 flex-1">
-                {tempLoadError ?? "Loading the saved temp sale..."}
+                {tempLoadError ??
+                  tempLoadLabel ??
+                  "Loading the saved temp sale..."}
               </span>
 
               {tempLoadError && (
@@ -2200,6 +2542,43 @@ const handleAddProduct = async () => {
               <button
                 type="button"
                 onClick={() => setSyncWarning(null)}
+                className="rounded p-0.5 transition hover:bg-black/5"
+                title="Dismiss"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* ================================================= */}
+          {/* LOOKUP WARNING — product / customer retrieval */}
+          {/* ================================================= */}
+
+          {warning && (
+            <div
+              className="
+              mt-2
+              flex
+              shrink-0
+              items-center
+              gap-2
+              rounded-md
+              border
+              border-[#E2BA48]
+              bg-[#FFF8E5]
+              px-3
+              py-2
+              text-sm
+              text-[#8A6B00]
+            "
+            >
+              <AlertTriangle size={14} className="shrink-0" />
+
+              <span className="min-w-0 flex-1">{warning.message}</span>
+
+              <button
+                type="button"
+                onClick={() => setWarning(null)}
                 className="rounded p-0.5 transition hover:bg-black/5"
                 title="Dismiss"
               >
@@ -2818,7 +3197,15 @@ const handleAddProduct = async () => {
                     </label>
                     <select
                       value={refundType}
-                      onChange={(e) => setRefundType(e.target.value)}
+                      onChange={(e) => {
+                        const nextType = e.target.value;
+                        setRefundType(nextType);
+                        /* CS No only belongs to a slip refund — a cash refund
+                           drops the number typed for the slip. */
+                        if (nextType !== "Slip") {
+                          setChangeRefNo("");
+                        }
+                      }}
                       className="h-8 w-full rounded-md border border-[#DDE5DF] bg-white px-2 text-sm outline-none focus:border-[#0E9351]"
                     >
                       <option value="Cash">Cash</option>
@@ -3128,10 +3515,14 @@ const handleAddProduct = async () => {
           saleData={billData.sale}
           items={billData.items}
           cashierName={user?.displayName || user?.username || "Cashier"}
-          storeInfo={{ ...DEFAULT_STORE_INFO, logoUrl: logo }}
+          storeInfo={{ ...DEFAULT_STORE_INFO, logoUrl: "/logo-mini.png" }}
           giftCopy={billData.giftCopy}
+          creditSlip={slipData}
           autoPrint
-          onClose={() => setBillData(null)}
+          onClose={() => {
+            setBillData(null);
+            setSlipData(null);
+          }}
         />
       )}
 

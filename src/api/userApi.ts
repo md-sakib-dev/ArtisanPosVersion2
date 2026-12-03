@@ -114,3 +114,35 @@ export const updateUser = async (
     );
     return response.data;
 };
+
+/* ------------------------------------------------------------------ */
+/* Employee ID check                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface EmployeeIdCheckResponse {
+    success: boolean;
+    message: string;
+    data: unknown;
+}
+
+/**
+ * GET /api/ApplicationUsers/check-employee-id/{employeeId}/{branchId}
+ *
+ * Tells whether an employee ID belongs to a user of that branch.
+ */
+export const checkEmployeeId = async (
+    employeeId: string,
+    branchId: number | string
+): Promise<EmployeeIdCheckResponse> => {
+    const response = await api.get<EmployeeIdCheckResponse>(
+        `ApplicationUsers/check-employee-id/${encodeURIComponent(employeeId)}/${encodeURIComponent(
+            String(branchId)
+        )}`
+    );
+
+    return {
+        success: response.data?.success ?? true,
+        message: response.data?.message ?? "",
+        data: response.data?.data ?? null,
+    };
+};

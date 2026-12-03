@@ -1209,6 +1209,7 @@ function GiftVoucherReceive() {
                 border-[#DDE5DF]
                 px-5
                 py-3.5
+                bg-gradient-to-r from-[#10673E] to-[#0D5A35]
               "
             >
               <div
@@ -1226,11 +1227,11 @@ function GiftVoucherReceive() {
                     items-center
                     justify-center
                     rounded-md
-                    bg-[#10673E]/10
-                    text-[#10673E]
+                    bg-white/20
+                    text-white
                   "
                 >
-                  <Inbox size={15} />
+                  <Inbox size={15} className="text-white"/>
                 </div>
 
                 <div>
@@ -1238,7 +1239,7 @@ function GiftVoucherReceive() {
                     className="
                       text-sm
                       font-semibold
-                      text-[#17231D]
+                      text-white/80
                     "
                   >
                     Pending Challans
@@ -1247,7 +1248,7 @@ function GiftVoucherReceive() {
                   <p
                     className="
                       text-[10px]
-                      text-[#9AA29C]
+                      text-white/80
                     "
                   >
                     Select a challan to fill
@@ -1273,7 +1274,7 @@ function GiftVoucherReceive() {
                   text-[#9AA29C]
                   transition
                   hover:bg-[#F1F8F3]
-                  hover:text-[#66736B]
+                  hover:text-[#39413c]
                 "
               >
                 <X size={16} />
@@ -1319,7 +1320,7 @@ function GiftVoucherReceive() {
                 <ul
                   className="
                     divide-y
-                    divide-[#ECEFEA]
+                    divide-[#ECEFEA] 
                   "
                 >
                   {pendingChallans.map(
@@ -1347,6 +1348,7 @@ function GiftVoucherReceive() {
                             text-left
                             transition
                             hover:bg-[#F1F8F3]
+                            cursor-pointer
                           "
                         >
                           <div

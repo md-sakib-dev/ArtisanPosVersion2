@@ -33,8 +33,16 @@ export const getProductByBarcode = async (
     size: "",
     color: null,
     unitPrice: p.salesPrice,
-    disc: 0,
+    /* The barcode lookup is the authority on this product's own discount. */
+    disc: Number(p.discountPercent ?? 0),
     vat: p.vatPercent,
     productDescription: p.fullName,
+    stockQuantity:
+      typeof p.stockQuantity === "number" ? p.stockQuantity : undefined,
+    /* Missing on older responses — treat it as allowed then. */
+    allowInvoiceDiscount:
+      typeof p.allowInvoiceDiscount === "boolean"
+        ? p.allowInvoiceDiscount
+        : undefined,
   };
 };

@@ -37,10 +37,14 @@ interface ExchangeModalProps {
   onClose: () => void;
   /**
    * Fired when Exchange is pressed with the amount to credit (product price
-   * after discount) and the VAT of the returned goods, which comes off the
-   * sale's VAT.
+   * after discount), the VAT of the returned goods (which comes off the
+   * sale's VAT) and the loaded return's request number.
    */
-  onExchange: (returnAmount: number, vatAmount: number) => void;
+  onExchange: (
+    returnAmount: number,
+    vatAmount: number,
+    returnRequestNo: string,
+  ) => void;
   /** Fired when the loaded return is cancelled, to drop its credit. */
   onCancelExchange: () => void;
   /** Bumped when the till is cleared — drops the loaded return selection. */
@@ -264,7 +268,7 @@ export default function ExchangeModal({
       return;
     }
 
-    onExchange(returnAmount, vatAmount);
+    onExchange(returnAmount, vatAmount, loadedReturn?.returnRequestNo ?? "");
     onClose();
   };
 
@@ -518,11 +522,14 @@ export default function ExchangeModal({
                               : "transition-colors hover:bg-[#F7FBF8]"
                           }
                         >
-                          <td className="px-3 py-2 font-semibold text-[#17231D]">
+                          <td
+                            className="px-3 py-2 font-semibold text-[#17231D] cursor-pointer"
+                            onClick={() => handleLoad(row)}
+                          >
                             {row.returnRequestNo}
                           </td>
 
-                          <td className="px-3 py-2 tabular-nums text-[#5a5252] cursor-pointer on" onClick={() => handleLoad(row)}>
+                          <td className="px-3 py-2 tabular-nums text-[#5a5252] cursor-pointer" onClick={() => handleLoad(row)}>
                             {row.customerContactNumber || "-"}
                           </td>
 

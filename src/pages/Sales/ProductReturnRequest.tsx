@@ -15,12 +15,14 @@ import {
   Loader2,
   Package,
   Calculator,
+  Monitor,
 } from "lucide-react";
 import { getCurrentStockByBarcode, type CurrentStock } from "../../api/currentStockApi";
 import {
   createProductReturn,
   type ProductReturnPayload,
 } from "../../api/productReturnApi";
+import { useAuth } from "../../contexts/AuthContext";
 
 /* ------------------------------------------------------------------ */
 /* Toast — same pattern as CustomerEntry                                */
@@ -84,6 +86,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 /* Return item — one staged line of the return request                  */
 /* ------------------------------------------------------------------ */
 
+
 interface ReturnLineItem {
   id: number;
   productId: number;
@@ -107,6 +110,9 @@ interface ReturnLineItem {
 
 export default function ProductReturnRequest() {
   /* Search state */
+    const { user } = useAuth();
+  //const myBranchId = user?.branchId ?? 0;
+  const counterId = user?.counterId ?? 0;
   const [customerContact, setCustomerContact] = useState("");
   const [barcode, setBarcode] = useState("");
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -370,6 +376,7 @@ export default function ProductReturnRequest() {
         vatBeforeDiscount,
         vatAfterDiscount: vatAmount,
         grossValue: priceIncludingVat,
+        counterId: counterId,
       },
       details: returnItems.map((it) => ({
         productId: it.productId,
@@ -433,7 +440,8 @@ export default function ProductReturnRequest() {
 
         {/* -------- Header -------- */}
         <header>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+             <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#10673E]/10 text-[#10673E]">
               <Undo2 size={20} />
             </div>
@@ -446,6 +454,20 @@ export default function ProductReturnRequest() {
                 existing sales invoice.
               </p>
             </div>
+          </div>
+         <div className="flex items-center gap-2.5 rounded-xl border border-[#10673E]/20 bg-[#10673E]/5 px-3.5 py-2">
+  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#10673E]/10 text-[#10673E]">
+    <Monitor size={16} />
+  </div>
+  <div className="leading-tight">
+    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
+      Counter 
+    </p>
+    <p className="text-sm font-bold text-[#10673E]">
+       {counterId}
+    </p>
+  </div>
+</div>
           </div>
         </header>
 

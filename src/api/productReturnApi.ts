@@ -369,6 +369,7 @@ export interface ProductReturnPayload {
     vatBeforeDiscount: number;
     vatAfterDiscount: number;
     grossValue: number;
+    counterId: number;
   };
   details: ProductReturnDetailDto[];
 }
