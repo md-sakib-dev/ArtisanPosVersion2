@@ -63,7 +63,7 @@ export default function CreditSlipSheet({
       {/* TITLE */}
 
       <h2 className="text-center text-sm font-bold tracking-wide">
-        CASH REFUND
+        CREDIT SLIP REFUND
       </h2>
 
       <div className="bill-slip-hr my-2 border-t border-black" />

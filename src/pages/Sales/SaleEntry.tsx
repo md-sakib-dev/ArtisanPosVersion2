@@ -49,6 +49,7 @@ import {
 } from "../../utils/billReceipt";
 import {
   PAYMENT_CHANNEL_IDS,
+  isDiscountBlockedVoucherType,
   type ChannelPaymentEntry,
 } from "../../types/payment";
 import {
@@ -992,6 +993,14 @@ const handleAddProduct = async () => {
       return;
     }
 
+    if (phone.replace(/\D/g, "").length !== 11) {
+      setWarning({
+        type: "warning",
+        message: "Customer phone number must be 11 digits.",
+      });
+      return;
+    }
+
     setIsCustomerLoading(true);
 
     try {
@@ -1094,13 +1103,18 @@ const handleAddProduct = async () => {
   const hasProductDiscount = products.some((product) => product.disc > 0);
 
   /* A single line that does not allow an invoice discount blocks it for the
-     whole bill. Paying by voucher or slip rules it out as well. */
+     whole bill. One Reward / WD voucher among the payment vouchers rules it
+     out too; a normal voucher on its own leaves the discount available. */
   const hasInvoiceDiscountBlockedProduct = products.some(
     (product) => product.allowInvoiceDiscount === false,
   );
 
+  const hasRewardOrWdVoucherPayment = voucherEntries.some((entry) =>
+    isDiscountBlockedVoucherType(entry.redeemTypeName ?? ""),
+  );
+
   const hasVoucherOrSlipPayment =
-    voucherEntries.length > 0 || slipEntries.length > 0;
+    hasRewardOrWdVoucherPayment || slipEntries.length > 0;
 
   const isInvoiceDiscountAllowed =
     !hasProductDiscount &&
@@ -1111,9 +1125,11 @@ const handleAddProduct = async () => {
     ? "Invoice discount is unavailable when a product already carries a discount."
     : hasInvoiceDiscountBlockedProduct
       ? "Invoice discount is not allowed for a product in the cart."
-      : hasVoucherOrSlipPayment
-        ? "Invoice discount is unavailable when paying by voucher or slip."
-        : null;
+      : slipEntries.length > 0
+        ? "Invoice discount is unavailable when paying by slip."
+        : hasRewardOrWdVoucherPayment
+          ? "Invoice discount is unavailable when paying by a Reward / WD voucher."
+          : null;
 
   const grossTotal = products.reduce(
     (total, product) => total + product.qty * product.unitPrice,
@@ -1333,7 +1349,7 @@ const handleAddProduct = async () => {
     const addPayment = (
       channelId: number,
       paidAmt: number,
-      channelOptionId = 0,
+      channelOptionId = 1,
       refNo = "",
     ) => {
       if (paidAmt > 0) {
@@ -1346,7 +1362,8 @@ const handleAddProduct = async () => {
       }
     };
 
-    addPayment(PAYMENT_CHANNEL_IDS.cash, Number(cashReceived));
+    /* Cash posts with channel option 1. */
+    addPayment(PAYMENT_CHANNEL_IDS.cash, Number(cashReceived), 1);
 
     /* A card payment is posted as one channel-4 row: the POS machine option
        plus the amount. The card type is no longer captured in the modal. */
@@ -1392,12 +1409,10 @@ const handleAddProduct = async () => {
 
     return {
       master: {
-        invoiceType: "Sale",
         branchId: user?.branchId ?? 0,
         counterId: user?.counterId ?? 0,
         userName: user?.username ?? "",
         customerContact: phoneNumber.trim(),
-        invoiceDate: new Date().toISOString(),
         totalQty,
         totalProdPrice: r2(grossTotal),
         discountId: effectiveDiscountId,
@@ -1467,6 +1482,14 @@ const handleAddProduct = async () => {
       setSaveNotice({
         type: "error",
         message: "Customer phone number is required.",
+      });
+      return;
+    }
+
+    if (phoneNumber.trim().replace(/\D/g, "").length !== 11) {
+      setSaveNotice({
+        type: "error",
+        message: "Customer phone number must be 11 digits.",
       });
       return;
     }
@@ -1628,6 +1651,14 @@ const handleAddProduct = async () => {
       setSaveNotice({
         type: "error",
         message: "Customer phone number is required.",
+      });
+      return;
+    }
+
+    if (phoneNumber.trim().replace(/\D/g, "").length !== 11) {
+      setSaveNotice({
+        type: "error",
+        message: "Customer phone number must be 11 digits.",
       });
       return;
     }
@@ -2377,9 +2408,13 @@ const handleAddProduct = async () => {
           <input
             ref={phoneInputRef}
             value={phoneNumber}
-            onChange={(e) => setPhoneNumber(e.target.value)}
+            onChange={(e) =>
+              setPhoneNumber(e.target.value.replace(/\D/g, "").slice(0, 11))
+            }
+            inputMode="numeric"
+            maxLength={11}
             className="h-8 min-w-0 flex-1 rounded-md border border-[#DDE5DF] bg-white px-2.5 text-sm text-[#17231D] outline-none placeholder:text-[#9AA29C] focus:border-[#0E9351] focus:ring-2 focus:ring-[#0E9351]/15"
-            placeholder="Phone number"
+            placeholder="11 digit phone number"
           />
           <button
             type="button"

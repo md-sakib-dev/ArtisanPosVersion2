@@ -5,7 +5,6 @@ import {
   CircleAlert,
   CreditCard,
   Hash,
-  Minus,
   Plus,
   Printer,
   Save,
@@ -30,7 +29,12 @@ import {
 } from "../../api/voucherSaleApi";
 import CardPaymentModal from "../../components/CardPaymentModal";
 import MfsPaymentModal from "../../components/MfsPaymentModal";
-import type { ChannelPaymentEntry } from "../../types/payment";
+import VoucherSearchModal from "../../components/VoucherSearchModal";
+import {
+  PAYMENT_CHANNEL_IDS,
+  isDiscountBlockedVoucherType,
+  type ChannelPaymentEntry,
+} from "../../types/payment";
 
 
 // ======================================================
@@ -39,6 +43,10 @@ import type { ChannelPaymentEntry } from "../../types/payment";
 
 interface VoucherItem {
   id: number;
+  /** Voucher row id from the available-for-sale list; 0 when typed by hand. */
+  voucherInDetailId: number;
+  /** Voucher type name; Reward / WD vouchers block the discount. */
+  voucherType: string;
   serial: string;
   expireDate: string;
   qty: number;
@@ -183,6 +191,22 @@ function toIsoExpireDate(value: string): string {
     : date.toISOString();
 }
 
+/* yyyy-mm-dd for a local date, the format a date input expects. */
+function inputDateValue(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/* An expiry must be in the future, so the picker starts at tomorrow. */
+function minExpireDateValue(): string {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+
+  return inputDateValue(tomorrow);
+}
+
 /* Money rounded to 2 decimals. */
 function r2(value: number): number {
   return Math.round(value * 100) / 100;
@@ -301,6 +325,7 @@ function VoucherForm({
           <input
             type="date"
             value={expireDate}
+            min={minExpireDateValue()}
             onChange={(e) =>
               onExpireDateChange(e.target.value)
             }
@@ -337,13 +362,11 @@ function VoucherForm({
 
 interface VoucherTableProps {
   items: VoucherItem[];
-  onQtyStep: (id: number, delta: number) => void;
   onRemove: (id: number) => void;
 }
 
 function VoucherTable({
   items,
-  onQtyStep,
   onRemove,
 }: VoucherTableProps) {
 
@@ -533,77 +556,16 @@ function VoucherTable({
                     {formatDate(item.expireDate)}
                   </td>
 
-                  <td className="px-3 py-1.5">
-
-                    <div className="
-                      flex
-                      items-center
-                      justify-center
-                      gap-1
-                    ">
-
-                      <button
-                        type="button"
-                        disabled={item.qty <= 1}
-                        onClick={() =>
-                          onQtyStep(item.id, -1)
-                        }
-                        className="
-                          flex
-                          h-6
-                          w-6
-                          items-center
-                          justify-center
-                          rounded-md
-                          border
-                          border-[#DDE5DF]
-                          bg-white
-                          text-[#10673E]
-                          transition
-                          hover:bg-[#F1F8F3]
-                          disabled:cursor-not-allowed
-                          disabled:opacity-40
-                        "
-                      >
-                        <Minus size={12} />
-                      </button>
-
-                      <span className="
-                        w-8
-                        text-center
-                        text-xs
-                        font-semibold
-                        tabular-nums
-                        text-[#17231D]
-                      ">
-                        {item.qty}
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onQtyStep(item.id, 1)
-                        }
-                        className="
-                          flex
-                          h-6
-                          w-6
-                          items-center
-                          justify-center
-                          rounded-md
-                          border
-                          border-[#DDE5DF]
-                          bg-white
-                          text-[#10673E]
-                          transition
-                          hover:bg-[#F1F8F3]
-                        "
-                      >
-                        <Plus size={12} />
-                      </button>
-
-                    </div>
-
+                  <td className="
+                    px-3
+                    py-1.5
+                    text-center
+                    text-xs
+                    font-semibold
+                    tabular-nums
+                    text-[#17231D]
+                  ">
+                    {item.qty}
                   </td>
 
                   <td className="
@@ -782,6 +744,8 @@ interface CheckoutSummaryProps {
   totalDue: number;
   discountType: DiscountType;
   discountAmount: string;
+  /** True for Reward / WD vouchers, which cannot take a discount. */
+  discountDisabled: boolean;
   totalReceived: string;
   refund: number;
   customerPhone: string;
@@ -801,6 +765,7 @@ function CheckoutSummary({
   totalDue,
   discountType,
   discountAmount,
+  discountDisabled,
   totalReceived,
   refund,
   customerPhone,
@@ -891,12 +856,18 @@ function CheckoutSummary({
 
             <select
               value={discountType}
+              disabled={discountDisabled}
               onChange={(e) =>
                 onDiscountTypeChange(
                   e.target.value as DiscountType
                 )
               }
-              className={smallInputClass}
+              className={`
+                ${smallInputClass}
+                disabled:cursor-not-allowed
+                disabled:bg-[#F3F4F2]
+                disabled:text-[#9AA29C]
+              `}
             >
               <option value="none">
                 No Discount
@@ -921,7 +892,10 @@ function CheckoutSummary({
               type="number"
               min={0}
               value={discountAmount}
-              disabled={discountType === "none"}
+              disabled={
+                discountDisabled ||
+                discountType === "none"
+              }
               onChange={(e) =>
                 onDiscountAmountChange(
                   e.target.value
@@ -937,6 +911,18 @@ function CheckoutSummary({
             />
 
           </SidebarField>
+
+          {discountDisabled && (
+            <p className="
+              text-[10px]
+              font-medium
+              leading-snug
+              text-[#B84A4A]
+            ">
+              Discount is available only when a
+              normal voucher is added as well.
+            </p>
+          )}
 
 
           <SidebarField label="Total Due">
@@ -1030,9 +1016,13 @@ function CheckoutSummary({
               onChange={(e) =>
                 onCustomerPhoneChange(
                   e.target.value
+                    .replace(/\D/g, "")
+                    .slice(0, 11)
                 )
               }
-              placeholder="01XXXXXXXXX"
+              inputMode="numeric"
+              maxLength={11}
+              placeholder="11 digit phone number"
               className={smallInputClass}
             />
 
@@ -1195,10 +1185,20 @@ function VoucherEntry() {
   const [serialInput, setSerialInput] =
     useState("");
 
+  /* Defaults to tomorrow: a voucher may never expire today. */
   const [expireDateInput, setExpireDateInput] =
-    useState("");
+    useState(minExpireDateValue());
 
   const [nextId, setNextId] = useState(1);
+
+  /* Voucher picked from the available-for-sale modal: its row id is sent
+     with the sale detail. A typed serial has no id, so it goes as 0. */
+  const [selectedVoucher, setSelectedVoucher] =
+    useState<{
+      serial: string;
+      voucherInDetailId: number;
+      voucherType: string;
+    } | null>(null);
 
 
   // ====================================================
@@ -1260,6 +1260,9 @@ function VoucherEntry() {
   const [isMfsModalOpen, setIsMfsModalOpen] =
     useState(false);
 
+  const [isVoucherSearchOpen, setIsVoucherSearchOpen] =
+    useState(false);
+
 
   // ====================================================
   // ADD VOUCHER
@@ -1272,6 +1275,16 @@ function VoucherEntry() {
     if (!serial) {
       showToast(
         "Enter a voucher serial first",
+        "error"
+      );
+      return;
+    }
+
+    /* A typed date can bypass the picker's min, so check it here too:
+       today and earlier are not usable expiries. */
+    if (expireDateInput && expireDateInput <= inputDateValue(new Date())) {
+      showToast(
+        "Expire date must be after today",
         "error"
       );
       return;
@@ -1300,12 +1313,26 @@ function VoucherEntry() {
         ? result.voucherAmount
         : VOUCHER_DEFAULT_PRICE;
 
+      /* An untouched date field means tomorrow. */
+      const expireDate = toIsoExpireDate(
+        expireDateInput || minExpireDateValue()
+      );
+
       setItems((previousItems) => [
         ...previousItems,
         {
           id: nextId,
+          voucherInDetailId:
+            selectedVoucher?.serial === serial
+              ? selectedVoucher.voucherInDetailId
+              : 0,
+          voucherType:
+            result.voucherType ||
+            (selectedVoucher?.serial === serial
+              ? selectedVoucher.voucherType
+              : ""),
           serial,
-          expireDate: toIsoExpireDate(expireDateInput),
+          expireDate,
           qty: 1,
           amount,
         },
@@ -1313,7 +1340,8 @@ function VoucherEntry() {
 
       setNextId((id) => id + 1);
       setSerialInput("");
-      setExpireDateInput("");
+      setExpireDateInput(minExpireDateValue());
+      setSelectedVoucher(null);
 
       showToast(
         "Voucher added",
@@ -1335,26 +1363,6 @@ function VoucherEntry() {
   // ITEM MUTATIONS
   // ====================================================
 
-  const handleQtyStep = (
-    id: number,
-    delta: number
-  ) => {
-
-    setItems((previousItems) =>
-      previousItems.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              qty: Math.max(
-                1,
-                item.qty + delta
-              ),
-            }
-          : item
-      )
-    );
-  };
-
   const handleRemove = (id: number) => {
 
     setItems((previousItems) =>
@@ -1375,12 +1383,23 @@ function VoucherEntry() {
     0
   );
 
+  /* Discount is blocked only when every voucher in the table is a
+     Reward / WD voucher; one normal voucher keeps it available. */
+  const isDiscountDisabled =
+    items.length > 0 &&
+    items.every((item) =>
+      isDiscountBlockedVoucherType(item.voucherType)
+    );
+
+  const appliedDiscountType: DiscountType =
+    isDiscountDisabled ? "none" : discountType;
+
   const discountValue =
-    discountType === "percent"
+    appliedDiscountType === "percent"
       ? (grossTotal *
           (Number(discountAmount) || 0)) /
         100
-      : discountType === "fixed"
+      : appliedDiscountType === "fixed"
         ? Math.min(
             grossTotal,
             Number(discountAmount) || 0
@@ -1503,6 +1522,14 @@ function VoucherEntry() {
       return;
     }
 
+    if (customerPhone.trim().replace(/\D/g, "").length !== 11) {
+      showToast(
+        "Customer phone number must be 11 digits",
+        "error"
+      );
+      return;
+    }
+
     if (isSaving) {
       return;
     }
@@ -1514,18 +1541,85 @@ function VoucherEntry() {
       0
     );
 
+    /* One payment row per channel that was used; channel ids: Cash 1,
+       MFS 2, Card 3, POS Machine 4. */
+    const paymentRows: VoucherSalePayload["payments"] = [];
+
+    const addPaymentRow = (
+      channelId: number,
+      channelOptionId: number,
+      paidAmt: number,
+      refNo = ""
+    ) => {
+      paymentRows.push({
+        channelId,
+        channelOptionId,
+        paidAmt: r2(paidAmt),
+        refNo,
+      });
+    };
+
+    const cashPaid =
+      paymentMethod === "cash"
+        ? Number(cashReceived) || 0
+        : 0;
+
+    if (cashPaid > 0) {
+      /* Cash posts with channel option 1. */
+      addPaymentRow(
+        PAYMENT_CHANNEL_IDS.cash,
+        1,
+        cashPaid
+      );
+    }
+
+    /* A card payment posts as one POS-machine row when the modal recorded
+       the machine, otherwise as a plain card row. */
+    cardEntries.forEach((entry) => {
+      const posMachineId = entry.posMachineId ?? 0;
+
+      if (posMachineId > 0) {
+        addPaymentRow(
+          PAYMENT_CHANNEL_IDS.posMachine,
+          posMachineId,
+          entry.amount,
+          entry.refNo ?? ""
+        );
+        return;
+      }
+
+      addPaymentRow(
+        PAYMENT_CHANNEL_IDS.card,
+        entry.channelOptionId,
+        entry.amount,
+        entry.refNo ?? ""
+      );
+    });
+
+    mfsEntries.forEach((entry) =>
+      addPaymentRow(
+        PAYMENT_CHANNEL_IDS.mfs,
+        entry.channelOptionId,
+        entry.amount,
+        entry.refNo ?? ""
+      )
+    );
+
+    /* Keep the array non-empty even for a zero payment. */
+    if (paymentRows.length === 0) {
+      addPaymentRow(PAYMENT_CHANNEL_IDS.cash, 1, 0);
+    }
+
     const payload: VoucherSalePayload = {
       master: {
-        invoiceType: "Voucher",
         branchId: user?.branchId ?? 0,
         counterId: user?.counterId ?? 0,
         customerContact: customerPhone.trim(),
-        invoiceDate: new Date().toISOString(),
         totalQty,
         totalProdPrice: r2(grossTotal),
         discountId: 0,
         discountPercent:
-          discountType === "percent"
+          appliedDiscountType === "percent"
             ? Number(discountAmount) || 0
             : 0,
         discountAmt: r2(discountValue),
@@ -1537,14 +1631,14 @@ function VoucherEntry() {
         totalPayableAmt: r2(totalDue),
         totalPaid: r2(received),
         changeAmt: r2(refund),
-        changeType: paymentMethod,
-        changeRefNo: "",
       },
       details: items.map((item) => ({
+        voucherInDetailId: item.voucherInDetailId ?? 0,
         voucherSerial: item.serial,
         voucherAmount: item.amount,
         expireDate: item.expireDate,
       })),
+      payments: paymentRows,
     };
 
     try {
@@ -1570,6 +1664,7 @@ function VoucherEntry() {
       setCustomerPhone("");
       setPaymentMethod("cash");
       setCashReceived("");
+      setSelectedVoucher(null);
       setCardEntries([]);
       setMfsEntries([]);
       setIsCardModalOpen(false);
@@ -1595,12 +1690,16 @@ function VoucherEntry() {
     customerPhone,
     grossTotal,
     discountType,
+    appliedDiscountType,
     discountAmount,
     discountValue,
     totalDue,
     received,
     refund,
     paymentMethod,
+    cashReceived,
+    cardEntries,
+    mfsEntries,
     showToast,
   ]);
 
@@ -1708,7 +1807,6 @@ function VoucherEntry() {
 
           <VoucherTable
             items={items}
-            onQtyStep={handleQtyStep}
             onRemove={handleRemove}
           />
 
@@ -1721,8 +1819,15 @@ function VoucherEntry() {
 
         <CheckoutSummary
           totalDue={totalDue}
-          discountType={discountType}
-          discountAmount={discountAmount}
+          discountType={appliedDiscountType}
+          discountAmount={
+            isDiscountDisabled
+              ? ""
+              : discountAmount
+          }
+          discountDisabled={
+            isDiscountDisabled
+          }
           totalReceived={totalReceived}
           refund={refund}
           customerPhone={customerPhone}
@@ -1784,11 +1889,7 @@ function VoucherEntry() {
           icon={<Search size={13} />}
           text="SEARCH"
           onClick={() =>
-            document
-              .getElementById(
-                "voucher-serial-input"
-              )
-              ?.focus()
+            setIsVoucherSearchOpen(true)
           }
         />
 
@@ -1817,6 +1918,27 @@ function VoucherEntry() {
         onClose={() => setIsMfsModalOpen(false)}
         onMfsEntriesChange={setMfsEntries}
       />
+
+
+      {/* SEARCH — pick a voucher serial from the available list */}
+
+      {isVoucherSearchOpen && (
+        <VoucherSearchModal
+          onClose={() =>
+            setIsVoucherSearchOpen(false)
+          }
+          onSelect={(voucher) => {
+            setSerialInput(voucher.voucherSerial);
+            setSelectedVoucher({
+              serial: voucher.voucherSerial,
+              voucherInDetailId:
+                voucher.voucherInDetailId ?? 0,
+              voucherType: voucher.voucherType ?? "",
+            });
+            setIsVoucherSearchOpen(false);
+          }}
+        />
+      )}
 
 
       {/* ================================================= */}

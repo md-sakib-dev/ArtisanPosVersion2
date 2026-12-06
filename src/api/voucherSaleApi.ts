@@ -4,19 +4,33 @@ import api from "./axios";
 /* Validation                                                          */
 /* ------------------------------------------------------------------ */
 
+/** Voucher type name; empty when the backend does not send one. */
+const readVoucherType = (row: Record<string, unknown>): string => {
+  const raw = row.voucherTypeName ?? row.voucherType;
+
+  if (raw && typeof raw === "object") {
+    const nested = raw as Record<string, unknown>;
+    return String(nested.voucherTypeName ?? nested.name ?? "");
+  }
+
+  return raw ? String(raw) : "";
+};
+
 export interface VoucherValidateResponse {
   isValid: boolean;
   voucherAmount: number;
+  voucherType: string;
 }
 
 /**
- * Read { isValid, voucherAmount } from the body, tolerating a
- * { data: { isValid, voucherAmount } } wrapper.
+ * Read { isValid, voucherAmount, voucherType } from the body, tolerating a
+ * { data: { ... } } wrapper.
  */
 const readValidateResponse = (body: unknown): VoucherValidateResponse => {
   const empty: VoucherValidateResponse = {
     isValid: false,
     voucherAmount: 0,
+    voucherType: "",
   };
 
   if (!body || typeof body !== "object") {
@@ -29,6 +43,7 @@ const readValidateResponse = (body: unknown): VoucherValidateResponse => {
     return {
       isValid: Boolean(record.isValid),
       voucherAmount: Number(record.voucherAmount ?? 0) || 0,
+      voucherType: readVoucherType(record),
     };
   }
 
@@ -40,6 +55,7 @@ const readValidateResponse = (body: unknown): VoucherValidateResponse => {
       return {
         isValid: Boolean(nested.isValid),
         voucherAmount: Number(nested.voucherAmount ?? 0) || 0,
+        voucherType: readVoucherType(nested),
       };
     }
   }
@@ -62,10 +78,68 @@ export const validateVoucher = async (
 };
 
 /* ------------------------------------------------------------------ */
+/* Available for sale                                                  */
+/* ------------------------------------------------------------------ */
+
+export interface AvailableVoucher {
+  voucherInDetailId: number;
+  voucherSerial: string;
+  voucherAmount: number;
+  /** Voucher type name (e.g. Reward, Wd Voucher); empty when not sent. */
+  voucherType: string;
+}
+
+export interface AvailableVoucherPagination {
+  totalCount: number;
+  pageNumber: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+}
+
+export interface AvailableVouchersResponse {
+  success: boolean;
+  message: string;
+  data: AvailableVoucher[];
+  pagination: AvailableVoucherPagination | null;
+}
+
+/**
+ * GET /api/vouchersales/available-for-sale
+ * Vouchers that are still unused and can be added to a voucher sale.
+ */
+export const getAvailableVouchers = async (): Promise<AvailableVouchersResponse> => {
+  const response = await api.get<{
+    success?: boolean;
+    message?: string;
+    data?: AvailableVoucher[];
+    pagination?: AvailableVoucherPagination | null;
+  }>("vouchersales/available-for-sale");
+
+  const body = response.data;
+
+  return {
+    success: body?.success ?? false,
+    message: body?.message ?? "",
+    data: Array.isArray(body?.data)
+      ? body.data.map((row) => ({
+          voucherInDetailId: Number(row.voucherInDetailId ?? 0) || 0,
+          voucherSerial: String(row.voucherSerial ?? ""),
+          voucherAmount: Number(row.voucherAmount ?? 0) || 0,
+          voucherType: readVoucherType(row as unknown as Record<string, unknown>),
+        }))
+      : [],
+    pagination: body?.pagination ?? null,
+  };
+};
+
+/* ------------------------------------------------------------------ */
 /* Save                                                                */
 /* ------------------------------------------------------------------ */
 
 export interface VoucherSaleDetailDto {
+  voucherInDetailId: number;
   voucherSerial: string;
   voucherAmount: number;
   /** ISO date-time string. */
@@ -73,12 +147,9 @@ export interface VoucherSaleDetailDto {
 }
 
 export interface VoucherSaleMasterDto {
-  invoiceType: string;
   branchId: number;
   counterId: number;
   customerContact: string;
-  /** ISO date-time */
-  invoiceDate: string;
   totalQty: number;
   totalProdPrice: number;
   discountId: number;
@@ -92,13 +163,19 @@ export interface VoucherSaleMasterDto {
   totalPayableAmt: number;
   totalPaid: number;
   changeAmt: number;
-  changeType: string;
-  changeRefNo: string;
+}
+
+export interface VoucherSalePaymentDto {
+  channelId: number;
+  channelOptionId: number;
+  paidAmt: number;
+  refNo: string;
 }
 
 export interface VoucherSalePayload {
   master: VoucherSaleMasterDto;
   details: VoucherSaleDetailDto[];
+  payments: VoucherSalePaymentDto[];
 }
 
 export interface VoucherSaleResponse {
@@ -111,6 +188,7 @@ export interface VoucherSaleResponse {
 export const createVoucherSale = async (
   payload: VoucherSalePayload
 ): Promise<VoucherSaleResponse> => {
+  console.log("createVoucherSale payload:", payload); 
   const response = await api.post<VoucherSaleResponse>(
     "vouchersales",
     payload

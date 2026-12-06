@@ -464,6 +464,123 @@ export const getPendingProductReturns = async (): Promise<ProductReturnMaster[]>
 };
 
 /* ------------------------------------------------------------------ */
+/* GET /api/ProductReturns/customer-recent-products                    */
+/* ------------------------------------------------------------------ */
+
+/** One product the customer bought recently (candidate for return). */
+export interface CustomerRecentProduct {
+  productId: number;
+  barcode: string;
+  productName: string;
+  qty: number;
+  unitPrice: number;
+  totalPrice: number;
+  discountPercent: number;
+  invoiceNo: string;
+  invoiceDate: string; // ISO date-time
+}
+
+export interface CustomerRecentProductsResponse {
+  success: boolean;
+  message: string;
+  data: CustomerRecentProduct[];
+  pagination?: {
+    totalCount: number;
+    pageNumber: number;
+    pageSize: number;
+    totalPages: number;
+    hasNextPage: boolean;
+    hasPreviousPage: boolean;
+  } | null;
+}
+
+/**
+ * GET /api/ProductReturns/customer-recent-products?customerPhone=...
+ * Products a customer recently purchased — used to pick a return line.
+ */
+export const getCustomerRecentProducts = async (
+  customerPhone: string
+): Promise<CustomerRecentProductsResponse> => {
+  const response = await api.get<CustomerRecentProductsResponse>(
+    "ProductReturns/customer-recent-products",
+    { params: { customerPhone: customerPhone.trim() } }
+  );
+
+  const body = response.data;
+  return {
+    success: body?.success ?? false,
+    message: body?.message ?? "",
+    data: Array.isArray(body?.data) ? body.data : [],
+    pagination: body?.pagination ?? null,
+  };
+};
+
+/* ------------------------------------------------------------------ */
+/* GET /api/ProductReturns/verify-sale                                 */
+/* ------------------------------------------------------------------ */
+
+/** Sale line returned by verify-sale for a barcode + invoice pair. */
+export interface VerifiedSale {
+  productId: number;
+  barcode: string;
+  productName: string;
+  qty: number; // sold quantity
+  unitPrice: number;
+  totalPrice: number;
+  discountPercent: number;
+  unitPriceAfterDiscount?: number;
+  totalPriceAfterDiscount?: number;
+  unitVAT?: number;
+  unitVATAfterDiscount?: number;
+  vatPercent?: number;
+  vatCategoryId?: number;
+  invoiceNo: string;
+  invoiceDate: string; // ISO date-time
+  isValid?: boolean; // not returned by every backend build
+}
+
+export interface VerifySaleResponse {
+  success: boolean;
+  message: string;
+  data: VerifiedSale | null;
+  pagination?: {
+    totalCount: number;
+    pageNumber: number;
+    pageSize: number;
+    totalPages: number;
+    hasNextPage: boolean;
+    hasPreviousPage: boolean;
+  } | null;
+}
+
+/**
+ * GET /api/ProductReturns/verify-sale?Barcode=...&InvoiceNumber=...
+ * Confirms the barcode was sold on that invoice and returns the sale line.
+ */
+export const verifySale = async (
+  barcode: string,
+  invoiceNumber: string
+): Promise<VerifySaleResponse> => {
+  const response = await api.get<VerifySaleResponse>(
+    "ProductReturns/verify-sale",
+    {
+      params: {
+        Barcode: barcode.trim(),
+        InvoiceNumber: invoiceNumber.trim(),
+      },
+    }
+  );
+
+  const body = response.data;
+  return {
+    success: body?.success ?? false,
+    message: body?.message ?? "",
+    data: body?.data ?? null,
+    pagination: body?.pagination ?? null,
+  };
+};
+
+/* ------------------------------------------------------------------ */
 /* GET /api/ProductReturns/approved — approved returns for Exchange     */
 /* ------------------------------------------------------------------ */
 

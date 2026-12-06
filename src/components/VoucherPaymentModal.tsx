@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, RefreshCw, ShoppingCart, Ticket, X } from "lucide-react";
+import { Loader2, RefreshCw, ShoppingCart, Ticket, Trash2, X } from "lucide-react";
 import type { DropdownOption } from "../api/transactionChannelApi";
 import type { ChannelPaymentEntry } from "../types/payment";
 import {
@@ -88,8 +88,8 @@ export default function VoucherPaymentModal({
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
-  /* Left pane — the request whose detail was loaded. */
-  const [loadedRequest, setLoadedRequest] = useState<VoucherLine | null>(null);
+  /* Left pane — the vouchers added to the sale, in the order they were picked. */
+  const [entries, setEntries] = useState<VoucherLine[]>([]);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -137,7 +137,16 @@ export default function VoucherPaymentModal({
   // HANDLERS
   // ====================================================
 
-  /* Clicking a pending request loads its detail into the cart. */
+  /* Parent needs the amount of each voucher, plus its type so it can tell
+     whether the invoice discount is allowed. */
+  const toSummaries = (list: VoucherLine[]): ChannelPaymentEntry[] =>
+    list.map((entry) => ({
+      amount: entry.amount,
+      channelOptionId: 0,
+      redeemTypeName: entry.redeemTypeName,
+    }));
+
+  /* Clicking a pending request appends its detail to the cart. */
   const handleLoadRequest = async (request: ApprovedRedeemRequest) => {
     setError("");
     setIsDetailLoading(true);
@@ -146,7 +155,7 @@ export default function VoucherPaymentModal({
       const detail = await getRedeemRequestDetail(request.requestId);
       const source = detail ?? request;
 
-      setLoadedRequest({
+      const line: VoucherLine = {
         requestId: source.requestId || request.requestId,
         referenceNo: source.referenceNo || request.referenceNo,
         redeemTypeName:
@@ -156,10 +165,17 @@ export default function VoucherPaymentModal({
           request.redeemType,
         contactNo: source.contactNo || request.contactNo,
         amount: Number(source.amount) || 0,
-      });
+      };
+
+      /* The same request picked twice would be paid twice. */
+      if (entries.some((entry) => entry.requestId === line.requestId)) {
+        setError("This voucher is already added to the sale.");
+        return;
+      }
+
+      setEntries([...entries, line]);
     } catch (err) {
       console.error("Redeem request detail error:", err);
-      setLoadedRequest(null);
       setError(
         classifyApiError(err)?.message ??
           "Unable to load the request detail.",
@@ -169,26 +185,30 @@ export default function VoucherPaymentModal({
     }
   };
 
-  /* Cancel → drop the loaded request and the amount it put on the sale. */
+  /* Removing one row keeps the sale in step with what is still in the cart. */
+  const handleRemoveEntry = (requestId: number) => {
+    const remaining = entries.filter((entry) => entry.requestId !== requestId);
+
+    setError("");
+    setEntries(remaining);
+    onVoucherEntriesChange(toSummaries(remaining));
+  };
+
+  /* Cancel → drop every loaded voucher and the amount it put on the sale. */
   const handleCancel = () => {
-    setLoadedRequest(null);
+    setEntries([]);
     setError("");
     onVoucherEntriesChange([]);
   };
 
-  /* Save Payment → the amount is added to the sale. */
+  /* Save Payment → every voucher in the cart is added to the sale. */
   const handleSave = () => {
-    if (!loadedRequest) {
-      setError("Load a pending request before saving.");
+    if (entries.length === 0) {
+      setError("Add at least one voucher before saving.");
       return;
     }
 
-    onVoucherEntriesChange([
-      {
-        amount: loadedRequest.amount,
-        channelOptionId: 0,
-      },
-    ]);
+    onVoucherEntriesChange(toSummaries(entries));
     onClose();
   };
 
@@ -200,7 +220,7 @@ export default function VoucherPaymentModal({
     return null;
   }
 
-  const totalAmount = loadedRequest ? loadedRequest.amount : 0;
+  const totalAmount = entries.reduce((sum, entry) => sum + entry.amount, 0);
 
   return (
     <div
@@ -258,48 +278,45 @@ export default function VoucherPaymentModal({
               <h3 className="flex items-center gap-2 text-sm font-semibold text-[#66736B]">
                 <ShoppingCart size={14} className="text-[#10673E]" />
                 Voucher Items
-                {loadedRequest && (
+                {entries.length > 0 && (
                   <span className="rounded-full bg-[#E8F5ED] px-2 py-0.5 text-xs font-semibold text-[#10673E]">
-                    1
+                    {entries.length}
                   </span>
                 )}
               </h3>
 
               <div className="flex items-center gap-3">
-                {loadedRequest && (
+                {entries.length > 0 && (
                   <span className="text-xs font-medium text-[#8A938B]">
-                    Req #{loadedRequest.requestId}
-                    {loadedRequest.contactNo
-                      ? ` · ${loadedRequest.contactNo}`
-                      : ""}
+                    {entries.length} selected
                   </span>
                 )}
 
-                {loadedRequest && (
+                {entries.length > 0 && (
                   <button
                     type="button"
                     onClick={handleCancel}
                     className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E5D3D3] bg-white px-3 text-xs font-semibold text-[#B84A4A] transition-all hover:border-[#B84A4A] hover:bg-[#FBEEEE] active:scale-[0.98]"
                   >
-                    <X size={13} />
-                    Cancel
+                    <Trash2 size={13} />
+                    Clear All
                   </button>
                 )}
               </div>
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto">
-              {isDetailLoading ? (
+              {isDetailLoading && entries.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-12 text-[#9AA29C]">
                   <Loader2 size={26} className="animate-spin" />
                   <p className="mt-3 text-sm font-medium">Loading request…</p>
                 </div>
-              ) : !loadedRequest ? (
+              ) : entries.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-12 text-[#9AA29C]">
                   <Ticket size={30} strokeWidth={1.5} />
-                  <p className="mt-3 text-sm font-medium">No voucher loaded</p>
+                  <p className="mt-3 text-sm font-medium">No vouchers added</p>
                   <p className="mt-1 text-xs">
-                    Select a pending request on the right to load its voucher
+                    Pick a pending request on the right to add its voucher
                   </p>
                 </div>
               ) : (
@@ -312,37 +329,58 @@ export default function VoucherPaymentModal({
                       <th className="px-3 py-3 text-right font-semibold">
                         Amount
                       </th>
+                      <th className="px-3 py-3 text-right font-semibold">
+                        Action
+                      </th>
                     </tr>
                   </thead>
 
                   <tbody className="divide-y divide-[#ECEFEA]">
-                    <tr className="transition-colors hover:bg-[#F7FBF8]">
-                      <td className="px-3 py-3 font-mono text-xs tracking-wider text-[#17231D]">
-                        {loadedRequest.referenceNo || "-"}
-                      </td>
+                    {entries.map((entry) => (
+                      <tr
+                        key={entry.requestId}
+                        className="transition-colors hover:bg-[#F7FBF8]"
+                      >
+                        <td className="px-3 py-3 font-mono text-xs tracking-wider text-[#17231D]">
+                          {entry.referenceNo || "-"}
+                        </td>
 
-                      <td className="px-3 py-3">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F5ED] px-2.5 py-1 text-xs font-semibold text-[#10673E]">
-                          {loadedRequest.redeemTypeName || "Voucher"}
-                        </span>
-                      </td>
+                        <td className="px-3 py-3">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F5ED] px-2.5 py-1 text-xs font-semibold text-[#10673E]">
+                            {entry.redeemTypeName || "Voucher"}
+                          </span>
+                        </td>
 
-                      <td className="px-3 py-3 tabular-nums text-xs text-[#66736B]">
-                        {loadedRequest.contactNo || "-"}
-                      </td>
+                        <td className="px-3 py-3 tabular-nums text-xs text-[#66736B]">
+                          {entry.contactNo || "-"}
+                        </td>
 
-                      <td className="px-3 py-3 text-right font-semibold tabular-nums text-[#10673E]">
-                        ৳{money(loadedRequest.amount)}
-                      </td>
-                    </tr>
+                        <td className="px-3 py-3 text-right font-semibold tabular-nums text-[#10673E]">
+                          ৳{money(entry.amount)}
+                        </td>
+
+                        <td className="px-3 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveEntry(entry.requestId)}
+                            title="Remove this voucher"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#B84A4A] transition-all hover:bg-[#FCECEC]"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               )}
             </div>
 
-            {loadedRequest && (
+            {entries.length > 0 && (
               <div className="flex shrink-0 items-center justify-end gap-4 border-t border-[#E6EAE3] px-4 py-2 text-xs text-[#8A938B]">
-                <span>1 voucher</span>
+                <span>
+                  {entries.length} voucher{entries.length === 1 ? "" : "s"}
+                </span>
               </div>
             )}
           </div>
@@ -352,7 +390,7 @@ export default function VoucherPaymentModal({
           <div className="col-span-4 flex min-h-0 flex-col overflow-hidden rounded-xl border border-[#E6EAE3] bg-white shadow-sm">
             <div className="flex shrink-0 items-center justify-between border-b border-[#E6EAE3] bg-[#F1F8F3] px-4 py-3">
               <h3 className="text-sm font-semibold text-[#66736B]">
-                Pending Requests
+                Pending Redeem Lists
               </h3>
 
               <div className="flex items-center gap-2">
@@ -396,14 +434,16 @@ export default function VoucherPaymentModal({
                       <th className="px-3 py-2 font-semibold">
                         Reference No
                       </th>
+                      <th className="px-3 py-2 font-semibold">Voucher Type</th>
                       <th className="px-3 py-2 font-semibold">Contact No</th>
                     </tr>
                   </thead>
 
                   <tbody className="divide-y divide-[#ccd1c9]">
                     {requests.map((request) => {
-                      const isLoaded =
-                        loadedRequest?.requestId === request.requestId;
+                      const isLoaded = entries.some(
+                        (entry) => entry.requestId === request.requestId,
+                      );
 
                       return (
                         <tr
@@ -422,6 +462,12 @@ export default function VoucherPaymentModal({
                             <div className="text-[11px] text-[#8A938B]">
                               #{request.requestId}
                             </div>
+                          </td>
+
+                          <td className="px-3 py-2 whitespace-nowrap text-xs font-semibold text-[#10673E]">
+                            {request.redeemTypeName ||
+                              request.redeemType ||
+                              "Voucher"}
                           </td>
 
                           <td className="px-3 py-2 text-right tabular-nums text-xs text-[#66736B]">
@@ -445,7 +491,7 @@ export default function VoucherPaymentModal({
           <div className="flex flex-1 flex-wrap items-end gap-3">
             <SummaryField
               label="Total Vouchers"
-              value={loadedRequest ? "1" : "0"}
+              value={String(entries.length)}
             />
 
             <SummaryField
@@ -458,9 +504,9 @@ export default function VoucherPaymentModal({
           <button
             type="button"
             onClick={handleSave}
-            disabled={!loadedRequest}
+            disabled={entries.length === 0}
             className={`inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#0E9351] px-8 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#10673E] hover:shadow-md active:scale-[0.98] ${
-              !loadedRequest ? "cursor-not-allowed opacity-50" : ""
+              entries.length === 0 ? "cursor-not-allowed opacity-50" : ""
             }`}
           >
             <Ticket size={16} />

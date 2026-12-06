@@ -179,14 +179,11 @@ export const deleteTempSalesInfo = async (
 /* ------------------------------------------------------------------ */
 
 export interface RegularSaleMasterDto {
-  invoiceType: string;
   branchId: number;
   counterId: number;
   /** Login username of the cashier running the sale. */
   userName: string;
   customerContact: string;
-  /** ISO date-time */
-  invoiceDate: string;
   totalQty: number;
   totalProdPrice: number;
   discountId: number;

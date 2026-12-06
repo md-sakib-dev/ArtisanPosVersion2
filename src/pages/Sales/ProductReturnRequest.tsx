@@ -20,8 +20,12 @@ import {
 import { getCurrentStockByBarcode, type CurrentStock } from "../../api/currentStockApi";
 import {
   createProductReturn,
+  verifySale,
+  type CustomerRecentProduct,
   type ProductReturnPayload,
+  type VerifiedSale,
 } from "../../api/productReturnApi";
+import CustomerRecentProductsModal from "../../components/CustomerRecentProductsModal";
 import { useAuth } from "../../contexts/AuthContext";
 
 /* ------------------------------------------------------------------ */
@@ -102,6 +106,7 @@ interface ReturnLineItem {
   unitVAT: number;
   unitVATAfterDiscount: number;
   vatPercent: number;
+  vatCategoryId: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -128,6 +133,9 @@ export default function ProductReturnRequest() {
   const [quantity, setQuantity] = useState("1");
   const [discountPercent, setDiscountPercent] = useState("");
 
+  /* Recent-products modal — a picked line pre-fills barcode + invoice */
+  const [recentModalOpen, setRecentModalOpen] = useState(false);
+
   /* Return items */
   const [returnItems, setReturnItems] = useState<ReturnLineItem[]>([]);
   const [nextId, setNextId] = useState(1);
@@ -147,6 +155,32 @@ export default function ProductReturnRequest() {
     setFetchedProduct((current) =>
       current && current.barcode === value.trim() ? current : null
     );
+  };
+
+  /* Open the recent-products modal — GET /api/ProductReturns/customer-recent-products */
+  const handleOpenRecentProducts = () => {
+    if (!customerContact.trim()) {
+      setToast({
+        message: "Enter the customer phone number first",
+        type: "error",
+      });
+      return;
+    }
+    setSearchError(null);
+    setRecentModalOpen(true);
+  };
+
+  /* A product picked in the modal fills barcode, invoice and discount */
+  const handleSelectRecent = (row: CustomerRecentProduct) => {
+    setBarcode(row.barcode);
+    setInvoiceNumber(row.invoiceNo ?? "");
+    setDiscountPercent(
+      Number(row.discountPercent) > 0 ? String(row.discountPercent) : ""
+    );
+    setFetchedProduct(null);
+    setSearchError(null);
+    setRecentModalOpen(false);
+    setTimeout(() => qtyInputRef.current?.focus(), 50);
   };
 
   /* Fetch — GET /api/CurrentStocks/by-barcode/{barcode} */
@@ -193,11 +227,63 @@ export default function ProductReturnRequest() {
       setToast({ message: "Barcode is required", type: "error" });
       return;
     }
-    if (!invoiceNumber.trim()) {
+    const invoiceNo = invoiceNumber.trim();
+    if (!invoiceNo) {
       setToast({ message: "Invoice number is required", type: "error" });
       invoiceRef.current?.focus();
       return;
     }
+
+    /* Same barcode on the same invoice can't be returned twice. */
+    const sameKey = (a: string, b: string) =>
+      a.trim().toLowerCase() === b.trim().toLowerCase();
+
+    if (
+      returnItems.some(
+        (it) => sameKey(it.barcode, code) && sameKey(it.invoiceNo, invoiceNo)
+      )
+    ) {
+      setToast({
+        message: `Barcode ${code} is already added for invoice ${invoiceNo}`,
+        type: "error",
+      });
+      return;
+    }
+
+    /* Verify the sale — GET /api/ProductReturns/verify-sale?Barcode=&InvoiceNumber= */
+    let sale: VerifiedSale | null = null;
+
+    setSearchError(null);
+    setFetching(true);
+    try {
+      const res = await verifySale(code, invoiceNo);
+
+      /* The backend answers with the sale line itself; it has no isValid
+         flag, so a returned line is the verification. */
+      if (!res.success || !res.data) {
+        setToast({
+          message:
+            res.message || `Barcode ${code} is not on invoice ${invoiceNo}`,
+          type: "error",
+        });
+        return;
+      }
+
+      sale = res.data;
+    } catch (err) {
+      setToast({
+        message: getErrMessage(
+          err,
+          "Could not verify this sale. Please try again."
+        ),
+        type: "error",
+      });
+      return;
+    } finally {
+      setFetching(false);
+    }
+
+    if (!sale) return;
 
     const qty = Number(quantity);
     if (!Number.isFinite(qty) || qty < 1) {
@@ -205,103 +291,78 @@ export default function ProductReturnRequest() {
       return;
     }
 
-    /* Discount % — operator-editable, defaults to 0 */
-    let pct = Number(discountPercent);
+    /* Discount % — operator-editable; falls back to the invoice's discount */
+    const salePct = Number(sale.discountPercent);
+    const enteredPct =
+      discountPercent.trim() === "" ? Number.NaN : Number(discountPercent);
+    let pct = Number.isFinite(enteredPct)
+      ? enteredPct
+      : Number.isFinite(salePct)
+        ? salePct
+        : 0;
     if (!Number.isFinite(pct) || pct < 0) pct = 0;
     if (pct > 100) pct = 100;
 
-    /* Fetch the product first when it hasn't been looked up yet
-       (or the barcode changed after the last fetch). */
-    let product = fetchedProduct;
-    if (!product || product.barcode !== code) {
-      setFetching(true);
-      try {
-        const res = await getCurrentStockByBarcode(code);
-        if (!res.success || !res.data) {
-          setToast({
-            message: res.message || "Product not found in current stock",
-            type: "error",
-          });
-          return;
-        }
-        product = res.data;
-        setFetchedProduct(res.data);
-      } catch (err) {
-        setToast({
-          message: getErrMessage(err, "Stock lookup failed. Please try again."),
-          type: "error",
-        });
-        return;
-      } finally {
-        setFetching(false);
-      }
-    }
-
-    /* Line calculations */
-    const unitPrice = r2(product.salesPrice);
+    /* Prices, discount and VAT all come from the verified sale. The
+       after-discount and VAT figures are reused as returned unless the
+       operator overrides the discount, in which case they are recomputed. */
+    const unitPrice = r2(Number(sale.unitPrice) || 0);
     const totalPrice = r2(qty * unitPrice);
-    const unitPriceAfterDiscount = r2(unitPrice * (1 - pct / 100));
+
+    const vatPercent = Number(sale.vatPercent);
+    const effectiveVatPercent = Number.isFinite(vatPercent)
+      ? vatPercent
+      : fetchedProduct && fetchedProduct.barcode === sale.barcode
+        ? fetchedProduct.vatPercent
+        : 0;
+
+    const keepsSaleValues =
+      !Number.isFinite(enteredPct) || enteredPct === salePct;
+
+    const returnedUnitPriceAfterDiscount = Number(
+      sale.unitPriceAfterDiscount
+    );
+    const unitPriceAfterDiscount =
+      keepsSaleValues &&
+      Number.isFinite(returnedUnitPriceAfterDiscount)
+        ? r2(returnedUnitPriceAfterDiscount)
+        : r2(unitPrice * (1 - pct / 100));
     const totalPriceAfterDiscount = r2(qty * unitPriceAfterDiscount);
-    const vatPercent = product.vatPercent;
-    const unitVAT = r2((unitPrice * vatPercent) / 100);
-    const unitVATAfterDiscount = r2((unitPriceAfterDiscount * vatPercent) / 100);
 
-    setReturnItems((prev) => {
-      /* Same barcode + invoice number already in the table →
-         increase that row's quantity instead of adding another row. */
-      const existingIdx = prev.findIndex(
-        (it) =>
-          it.barcode === product.barcode &&
-          it.invoiceNo === invoiceNumber.trim()
-      );
+    const returnedUnitVAT = Number(sale.unitVAT);
+    const unitVAT =
+      keepsSaleValues && Number.isFinite(returnedUnitVAT)
+        ? r2(returnedUnitVAT)
+        : r2((unitPrice * effectiveVatPercent) / 100);
 
-      if (existingIdx >= 0) {
-        const existing = prev[existingIdx];
+    const returnedUnitVATAfterDiscount = Number(sale.unitVATAfterDiscount);
+    const unitVATAfterDiscount =
+      keepsSaleValues && Number.isFinite(returnedUnitVATAfterDiscount)
+        ? r2(returnedUnitVATAfterDiscount)
+        : r2((unitPriceAfterDiscount * effectiveVatPercent) / 100);
 
-        /* Keep the line's discount % unless a new one is typed */
-        const mergedPct =
-          discountPercent.trim() === "" ? existing.discountPercent : pct;
-        const newQty = existing.qty + qty;
-        const newUnitAfter = r2(
-          existing.unitPrice * (1 - mergedPct / 100)
-        );
-
-        const updated: ReturnLineItem = {
-          ...existing,
-          qty: newQty,
-          discountPercent: mergedPct,
-          totalPrice: r2(newQty * existing.unitPrice),
-          unitPriceAfterDiscount: newUnitAfter,
-          totalPriceAfterDiscount: r2(newQty * newUnitAfter),
-          unitVAT: r2((existing.unitPrice * existing.vatPercent) / 100),
-          unitVATAfterDiscount: r2((newUnitAfter * existing.vatPercent) / 100),
-        };
-
-        const next = [...prev];
-        next[existingIdx] = updated;
-        return next;
-      }
-
-      return [
-        ...prev,
-        {
-          id: nextId,
-          productId: product.productId,
-          barcode: product.barcode,
-          invoiceNo: invoiceNumber.trim(),
-          productName: product.fullName,
-          qty,
-          unitPrice,
-          discountPercent: pct,
-          totalPrice,
-          unitPriceAfterDiscount,
-          totalPriceAfterDiscount,
-          unitVAT,
-          unitVATAfterDiscount,
-          vatPercent,
-        },
-      ];
-    });
+    /* Appended as its own row — an identical barcode + invoice was already
+       rejected above, so every row here is unique. */
+    setReturnItems((prev) => [
+      ...prev,
+      {
+        id: nextId,
+        productId: sale.productId,
+        barcode: sale.barcode || code,
+        invoiceNo: sale.invoiceNo || invoiceNo,
+        productName: sale.productName,
+        qty,
+        unitPrice,
+        discountPercent: pct,
+        totalPrice,
+        unitPriceAfterDiscount,
+        totalPriceAfterDiscount,
+        unitVAT,
+        unitVATAfterDiscount,
+        vatPercent: effectiveVatPercent,
+        vatCategoryId: Number(sale.vatCategoryId) || 0,
+      },
+    ]);
     setNextId((id) => id + 1);
 
     /* Reset the line inputs, keep customer + invoice context,
@@ -391,7 +452,7 @@ export default function ProductReturnRequest() {
         unitVAT: it.unitVAT,
         unitVATAfterDiscount: it.unitVATAfterDiscount,
         vatPercent: it.vatPercent,
-        vatCategoryId: 0,
+        vatCategoryId: it.vatCategoryId,
       })),
     };
 
@@ -438,6 +499,14 @@ export default function ProductReturnRequest() {
           />
         )}
 
+        {recentModalOpen && (
+          <CustomerRecentProductsModal
+            customerPhone={customerContact}
+            onClose={() => setRecentModalOpen(false)}
+            onSelect={handleSelectRecent}
+          />
+        )}
+
         {/* -------- Header -------- */}
         <header>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -474,27 +543,45 @@ export default function ProductReturnRequest() {
         {/* -------- Search Section (single compact panel) -------- */}
         <div className="rounded-xl border border-[#E5E7EB] bg-white shadow-xs">
           <div className="space-y-3 px-5 py-4">
-            {/* Row 1: Customer Contact */}
-            <div className="w-full sm:max-w-[360px]">
+            {/* Row 1: Customer Contact + Fetch (recent products) */}
+            <div className="w-full sm:max-w-[540px]">
               <label className="mb-1.5 block text-[12.5px] font-medium text-[#374151]">
                 Customer Contact
               </label>
-              <div className="relative">
-                <Search
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]"
-                />
-                <input
-                  type="text"
-                  value={customerContact}
-                  onChange={(e) => setCustomerContact(e.target.value)}
-                  placeholder="Enter customer contact"
-                  className={`h-10 w-full rounded-lg border bg-[#F9FAFB] pl-9 pr-3 text-[13px] text-[#1F2937] outline-none transition-all placeholder:text-[#9CA3AF] focus:border-[#10673E] focus:bg-white focus:ring-2 focus:ring-[#10673E]/15 ${
-                    searchError?.includes("contact")
-                      ? "border-red-400"
-                      : "border-[#D1D5DB]"
-                  }`}
-                />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search
+                    size={14}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]"
+                  />
+                  <input
+                    type="text"
+                    value={customerContact}
+                    onChange={(e) => setCustomerContact(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleOpenRecentProducts();
+                      }
+                    }}
+                    placeholder="Enter customer contact"
+                    className={`h-10 w-full rounded-lg border bg-[#F9FAFB] pl-9 pr-3 text-[13px] text-[#1F2937] outline-none transition-all placeholder:text-[#9CA3AF] focus:border-[#10673E] focus:bg-white focus:ring-2 focus:ring-[#10673E]/15 ${
+                      searchError?.includes("contact")
+                        ? "border-red-400"
+                        : "border-[#D1D5DB]"
+                    }`}
+                  />
+                </div>
+
+                {/* Fetch — opens the customer's recent products */}
+                <button
+                  type="button"
+                  onClick={handleOpenRecentProducts}
+                  className="flex h-10 shrink-0 items-center gap-2 rounded-lg bg-[#10673E] px-5 text-[13px] font-semibold text-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#0D5A35] hover:shadow-md active:scale-[0.98]"
+                >
+                  <Search size={15} />
+                  Fetch
+                </button>
               </div>
             </div>
 
@@ -534,6 +621,9 @@ export default function ProductReturnRequest() {
               </div>
 
               {/* Fetch — GET /CurrentStocks/by-barcode/{barcode} */}
+              {/* Commented out: kept for reference, barcode lookup still runs
+                  from the barcode field (Enter) and on Add. */}
+              {/*
               <button
                 type="button"
                 onClick={handleFetch}
@@ -547,6 +637,7 @@ export default function ProductReturnRequest() {
                 )}
                 Fetch
               </button>
+              */}
 
               {/* Invoice Number (entered by the operator) */}
               <div className="w-[170px]">

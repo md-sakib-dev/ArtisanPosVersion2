@@ -13,7 +13,20 @@ export interface ChannelPaymentEntry {
   refNo?: string;
   /** Card payments only: the POS machine (channel 4) option that was used. */
   posMachineId?: number;
+  /** Voucher / slip payments: the redeem type name (e.g. Reward, Wd Voucher). */
+  redeemTypeName?: string;
 }
+
+/** Reward and WD vouchers cannot carry an invoice discount. */
+export const isDiscountBlockedVoucherType = (voucherType: string): boolean => {
+  const normalized = voucherType.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+  return (
+    normalized.includes("reward") ||
+    normalized.startsWith("wd") ||
+    normalized.includes("wdvoucher")
+  );
+};
 
 /** Transaction channel ids used when saving a sale and to fill dropdowns. */
 export const PAYMENT_CHANNEL_IDS = {
