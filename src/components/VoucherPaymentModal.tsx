@@ -137,12 +137,15 @@ export default function VoucherPaymentModal({
   // HANDLERS
   // ====================================================
 
-  /* Parent needs the amount of each voucher, plus its type so it can tell
-     whether the invoice discount is allowed. */
+  /* Parent needs the amount of each voucher, plus its type and request id —
+     the type tells whether the invoice discount is allowed, the request id
+     is posted as the payment's referenceId. */
   const toSummaries = (list: VoucherLine[]): ChannelPaymentEntry[] =>
     list.map((entry) => ({
       amount: entry.amount,
       channelOptionId: 0,
+      refNo: entry.referenceNo,
+      requestId: entry.requestId,
       redeemTypeName: entry.redeemTypeName,
     }));
 

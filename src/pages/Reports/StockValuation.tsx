@@ -6,12 +6,12 @@ import {
   type ValueFormatterParams,
 } from "ag-grid-community";
 import { AgGridProvider, AgGridReact } from "ag-grid-react";
-import { Boxes, Loader2, X } from "lucide-react";
+import { Boxes, Loader2, RefreshCw, X } from "lucide-react";
 
 import {
-  getCurrentStocks,
-  type CurrentStock,
-} from "../../api/currentStocksApi";
+  getStockValuationReport,
+  type StockValuationReportRow,
+} from "../../api/stockReportApi";
 
 import ExportButton from "../../components/ExportButton";
 import { useExcelExport } from "../../hooks/useExcelExport";
@@ -43,15 +43,9 @@ function Toast({
       }`}
       style={{ animation: "fade-up 0.3s ease both" }}
     >
-      {type === "success" ? (
-        <Boxes size={18} />
-      ) : (
-        <X size={18} />
-      )}
+      {type === "success" ? <Boxes size={18} /> : <X size={18} />}
 
-      <span className="text-sm font-medium">
-        {message}
-      </span>
+      <span className="text-sm font-medium">{message}</span>
 
       <button
         onClick={onClose}
@@ -67,8 +61,11 @@ function Toast({
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
+const textOrDash = (value: string | null | undefined): string =>
+  value && value.trim() ? value : "—";
+
 const numberFormatter = (
-  params: ValueFormatterParams<CurrentStock>
+  params: ValueFormatterParams<StockValuationReportRow>
 ) => {
   if (params.value == null) return "0";
 
@@ -79,7 +76,7 @@ const numberFormatter = (
 };
 
 const moneyFormatter = (
-  params: ValueFormatterParams<CurrentStock>
+  params: ValueFormatterParams<StockValuationReportRow>
 ) => {
   if (params.value == null) return "0.00";
 
@@ -94,8 +91,9 @@ const moneyFormatter = (
 /* ------------------------------------------------------------------ */
 
 const StockValuaion = () => {
-  const [stocks, setStocks] = useState<CurrentStock[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<StockValuationReportRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const { exportToExcel, isExporting } = useExcelExport();
 
@@ -105,31 +103,31 @@ const StockValuaion = () => {
   } | null>(null);
 
   /* ---------------------------------------------------------------- */
-  /* Load Current Stock                                               */
+  /* Load Stock Valuation                                             */
   /* ---------------------------------------------------------------- */
 
   useEffect(() => {
+    if (reloadKey === 0) return;
+
     let cancelled = false;
 
     const load = async () => {
       setLoading(true);
 
       try {
-        const response = await getCurrentStocks();
+        const response = await getStockValuationReport();
 
         if (cancelled) return;
 
         if (!response.success) {
           setToast({
-            message:
-              response.message ||
-              "Failed to load stock valuation",
+            message: response.message || "Failed to load stock valuation",
             type: "error",
           });
 
-          setStocks([]);
+          setRows([]);
         } else {
-          setStocks(response.data);
+          setRows(response.data);
         }
       } catch (error) {
         if (cancelled) return;
@@ -142,7 +140,7 @@ const StockValuaion = () => {
           type: "error",
         });
 
-        setStocks([]);
+        setRows([]);
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -155,70 +153,37 @@ const StockValuaion = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
-
-  /* ---------------------------------------------------------------- */
-  /* Calculate Valuation                                              */
-  /* ---------------------------------------------------------------- */
-
-  const valuationRows = useMemo(() => {
-    return stocks.map((stock) => ({
-      ...stock,
-
-      // Current API does not provide VAT.
-      vat: null as number | null,
-
-      // Quantity × Product Price
-      totalPrice: Number(stock.quantity) * Number(stock.salesPrice),
-    }));
-  }, [stocks]);
+  }, [reloadKey]);
 
   /* ---------------------------------------------------------------- */
   /* Totals                                                            */
   /* ---------------------------------------------------------------- */
 
   const totalQuantity = useMemo(
-    () =>
-      valuationRows.reduce(
-        (total, row) => total + Number(row.quantity),
-        0
-      ),
-    [valuationRows]
+    () => rows.reduce((total, row) => total + Number(row.productQuantity), 0),
+    [rows]
   );
 
   const totalPrice = useMemo(
-    () =>
-      valuationRows.reduce(
-        (total, row) => total + Number(row.totalPrice),
-        0
-      ),
-    [valuationRows]
+    () => rows.reduce((total, row) => total + Number(row.totalPrice), 0),
+    [rows]
   );
 
   /* ---------------------------------------------------------------- */
   /* Grid Columns                                                      */
   /* ---------------------------------------------------------------- */
 
-  const columnDefs = useMemo<ColDef<any>[]>(
+  const columnDefs = useMemo<ColDef<StockValuationReportRow>[]>(
     () => [
       {
-        field: "shortName",
+        field: "productName",
         headerName: "Product Name",
         minWidth: 180,
         flex: 1,
         filter: "agTextColumnFilter",
         floatingFilter: true,
+        valueFormatter: (params) => textOrDash(params.value),
       },
-
-      {
-        field: "fullName",
-        headerName: "Description",
-        minWidth: 350,
-        flex: 2,
-        filter: "agTextColumnFilter",
-        floatingFilter: true,
-      },
-
       {
         field: "barcode",
         headerName: "Barcode",
@@ -226,98 +191,92 @@ const StockValuaion = () => {
         flex: 0.8,
         filter: "agTextColumnFilter",
         floatingFilter: true,
+        valueFormatter: (params) => textOrDash(params.value),
       },
-
       {
-        field: "productGroup",
+        field: "productDescription",
+        headerName: "Description",
+        minWidth: 350,
+        flex: 2,
+        filter: "agTextColumnFilter",
+        floatingFilter: true,
+        valueFormatter: (params) => textOrDash(params.value),
+      },
+      {
+        field: "group",
         headerName: "Group",
         minWidth: 130,
         flex: 0.8,
         filter: "agTextColumnFilter",
         floatingFilter: true,
-        valueFormatter: (params) =>
-          params.value ?? "—",
+        valueFormatter: (params) => textOrDash(params.value),
       },
-
       {
-        field: "productType",
+        field: "type",
         headerName: "Type",
         minWidth: 130,
         flex: 0.8,
         filter: "agTextColumnFilter",
         floatingFilter: true,
-        valueFormatter: (params) =>
-          params.value ?? "—",
+        valueFormatter: (params) => textOrDash(params.value),
       },
-
       {
-        field: "productCategory",
+        field: "category",
         headerName: "Category",
         minWidth: 150,
         flex: 0.9,
         filter: "agTextColumnFilter",
         floatingFilter: true,
-        valueFormatter: (params) =>
-          params.value ?? "—",
+        valueFormatter: (params) => textOrDash(params.value),
       },
-
       {
-        field: "productBrand",
-        headerName: "Brand",
-        minWidth: 130,
-        flex: 0.8,
-        filter: "agTextColumnFilter",
-        floatingFilter: true,
-        valueFormatter: (params) =>
-          params.value ?? "—",
-      },
-
-      {
-        field: "productSize",
-        headerName: "Size",
-        minWidth: 100,
-        flex: 0.6,
-        filter: "agTextColumnFilter",
-        floatingFilter: true,
-        valueFormatter: (params) =>
-          params.value ?? "—",
-      },
-
-      {
-        field: "productStyle",
+        field: "style",
         headerName: "Style",
         minWidth: 100,
         flex: 0.6,
         filter: "agTextColumnFilter",
         floatingFilter: true,
-        valueFormatter: (params) =>
-          params.value ?? "—",
+        valueFormatter: (params) => textOrDash(params.value),
       },
-
       {
-        field: "productColor",
+        field: "brand",
+        headerName: "Brand",
+        minWidth: 130,
+        flex: 0.8,
+        filter: "agTextColumnFilter",
+        floatingFilter: true,
+        valueFormatter: (params) => textOrDash(params.value),
+      },
+      {
+        field: "size",
+        headerName: "Size",
+        minWidth: 100,
+        flex: 0.6,
+        filter: "agTextColumnFilter",
+        floatingFilter: true,
+        valueFormatter: (params) => textOrDash(params.value),
+      },
+      {
+        field: "color",
         headerName: "Color",
         minWidth: 100,
         flex: 0.6,
         filter: "agTextColumnFilter",
         floatingFilter: true,
-        valueFormatter: (params) =>
-          params.value ?? "—",
+        valueFormatter: (params) => textOrDash(params.value),
       },
-
       {
-        field: "productSeason",
-        headerName: "Season",
-        minWidth: 110,
-        flex: 0.7,
-        filter: "agTextColumnFilter",
+        field: "vatPercent",
+        headerName: "VAT %",
+        minWidth: 100,
+        flex: 0.6,
+        type: "numericColumn",
+        filter: "agNumberColumnFilter",
         floatingFilter: true,
-        valueFormatter: (params) =>
-          params.value ?? "—",
+        valueFormatter: moneyFormatter,
       },
-
       {
-        field: "quantity",
+        field: "productQuantity",
         headerName: "Quantity",
         minWidth: 120,
         flex: 0.7,
@@ -326,9 +285,8 @@ const StockValuaion = () => {
         floatingFilter: true,
         valueFormatter: numberFormatter,
       },
-
       {
-        field: "salesPrice",
+        field: "productPrice",
         headerName: "Product Price",
         minWidth: 130,
         flex: 0.8,
@@ -337,27 +295,6 @@ const StockValuaion = () => {
         floatingFilter: true,
         valueFormatter: moneyFormatter,
       },
-
-      {
-        field: "vat",
-        headerName: "VAT",
-        minWidth: 100,
-        flex: 0.6,
-        type: "numericColumn",
-        filter: "agNumberColumnFilter",
-        floatingFilter: true,
-        valueFormatter: (params) =>
-          params.value == null
-            ? "—"
-            : Number(params.value).toLocaleString(
-                undefined,
-                {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                }
-              ),
-      },
-
       {
         field: "totalPrice",
         headerName: "Total Price",
@@ -373,10 +310,10 @@ const StockValuaion = () => {
   );
 
   /* ---------------------------------------------------------------- */
-  /* Default Column Definition                                       */
+  /* Default Column Definition                                        */
   /* ---------------------------------------------------------------- */
 
-  const defaultColDef = useMemo<ColDef<any>>(
+  const defaultColDef = useMemo<ColDef<StockValuationReportRow>>(
     () => ({
       sortable: true,
       resizable: true,
@@ -392,44 +329,40 @@ const StockValuaion = () => {
   const handleExport = () => {
     exportToExcel({
       sheetName: "Stock Valuation",
-      fileName: `Stock-Valuation-${new Date()
-        .toISOString()
-        .slice(0, 10)}`,
+      fileName: `Stock-Valuation-${new Date().toISOString().slice(0, 10)}`,
 
       headers: [
         "Product Name",
-        "Description",
         "Barcode",
+        "Description",
         "Group",
         "Type",
         "Category",
+        "Style",
         "Brand",
         "Size",
-        "Style",
         "Color",
-        "Season",
+        "VAT %",
         "Quantity",
         "Product Price",
-        "VAT",
         "Total Price",
       ],
 
-      rows: valuationRows.map((stock) => [
-        stock.shortName,
-        stock.fullName,
-        stock.barcode,
-        stock.productGroup,
-        stock.productType,
-        stock.productCategory,
-        stock.productBrand,
-        stock.productSize,
-        stock.productStyle,
-        stock.productColor,
-        stock.productSeason,
-        stock.quantity,
-        stock.salesPrice,
-        stock.vat,
-        stock.totalPrice,
+      rows: rows.map((row) => [
+        row.productName,
+        row.barcode,
+        row.productDescription,
+        row.group,
+        row.type,
+        row.category,
+        row.style,
+        row.brand,
+        row.size,
+        row.color,
+        row.vatPercent,
+        row.productQuantity,
+        row.productPrice,
+        row.totalPrice,
       ]),
     });
   };
@@ -484,10 +417,7 @@ const StockValuaion = () => {
 
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#E5E7EB] bg-[#FAFBFC] px-5 py-3">
             <div className="flex items-center gap-2">
-              <Boxes
-                size={16}
-                className="text-[#10673E]"
-              />
+              <Boxes size={16} className="text-[#10673E]" />
 
               <h2 className="text-[14px] font-bold text-[#1F2937]">
                 Stock Valuation
@@ -495,17 +425,29 @@ const StockValuaion = () => {
 
               {!loading && (
                 <span className="rounded-md bg-[#10673E]/10 px-2.5 py-1 text-[11px] font-semibold text-[#10673E]">
-                  {valuationRows.length} records
+                  {rows.length} records
                 </span>
               )}
             </div>
 
-            {!loading && valuationRows.length > 0 && (
-              <ExportButton
-                onClick={handleExport}
-                loading={isExporting}
-              />
-            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setReloadKey((key) => key + 1)}
+                disabled={loading}
+                className="flex h-8 items-center gap-1.5 rounded-lg border border-[#DDE5DF] bg-[#10673E] px-3 text-[12.5px] font-semibold text-white shadow-sm transition-all duration-200  hover:border-[#0E9351]/40  disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <RefreshCw
+                  size={14}
+                  className={loading ? "animate-spin" : undefined} 
+                />
+                Load
+              </button>
+
+              {!loading && rows.length > 0 && (
+                <ExportButton onClick={handleExport} loading={isExporting} />
+              )}
+            </div>
           </div>
 
           {/* -------------------------------------------------------- */}
@@ -524,25 +466,26 @@ const StockValuaion = () => {
                   Loading stock valuation...
                 </p>
               </div>
+            ) : rows.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center text-[#94A3B8]">
+                <Boxes size={28} className="text-[#10673E]/40" />
+
+                <p className="mt-3 text-[13px] font-medium">
+                  No stock valuation found
+                </p>
+              </div>
             ) : (
-              <AgGridProvider
-                modules={[AllCommunityModule]}
-              >
-                <AgGridReact
+              <AgGridProvider modules={[AllCommunityModule]}>
+                <AgGridReact<StockValuationReportRow>
                   className="h-full w-full"
                   theme={themeBalham}
-                  rowData={valuationRows}
+                  rowData={rows}
                   columnDefs={columnDefs}
                   defaultColDef={defaultColDef}
                   animateRows={true}
                   pagination={true}
                   paginationPageSize={10}
-                  paginationPageSizeSelector={[
-                    10,
-                    20,
-                    50,
-                    100,
-                  ]}
+                  paginationPageSizeSelector={[10, 20, 50, 100]}
                 />
               </AgGridProvider>
             )}
@@ -552,7 +495,7 @@ const StockValuaion = () => {
           {/* Total Footer                                              */}
           {/* -------------------------------------------------------- */}
 
-          {!loading && valuationRows.length > 0 && (
+          {!loading && rows.length > 0 && (
             <div className="shrink-0 border-t border-[#E5E7EB] bg-[#F8FAF9] px-5 py-4">
               <div className="flex flex-wrap items-center justify-end gap-8">
 
@@ -562,13 +505,10 @@ const StockValuaion = () => {
                   </span>
 
                   <span className="rounded-lg bg-[#10673E]/10 px-3 py-1.5 text-[14px] font-bold text-[#10673E]">
-                    {totalQuantity.toLocaleString(
-                      undefined,
-                      {
-                        minimumFractionDigits: 0,
-                        maximumFractionDigits: 2,
-                      }
-                    )}
+                    {totalQuantity.toLocaleString(undefined, {
+                      minimumFractionDigits: 0,
+                      maximumFractionDigits: 2,
+                    })}
                   </span>
                 </div>
 
@@ -578,13 +518,10 @@ const StockValuaion = () => {
                   </span>
 
                   <span className="rounded-lg bg-[#10673E] px-4 py-1.5 text-[14px] font-bold text-white">
-                    {totalPrice.toLocaleString(
-                      undefined,
-                      {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      }
-                    )}
+                    {totalPrice.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </span>
                 </div>
 

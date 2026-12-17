@@ -11,8 +11,12 @@ interface SheetSpec {
   headers: string[];
   /** Data rows in the same order as headers. */
   rows: (string | number | null | undefined)[][];
+  /** Optional style id per data row, e.g. "bold" for sub headers. */
+  rowStyles?: (string | undefined)[];
   /** Optional filename without extension. */
   fileName: string;
+  /** Optional totals row, shown bold below the data rows. */
+  totals?: (string | number | null | undefined)[];
 }
 
 const xmlEscape = (value: string): string =>
@@ -49,11 +53,27 @@ const buildSheetXml = (spec: SheetSpec): string => {
    <Font ss:Bold="1" ss:Color="#FFFFFF"/>
    <Interior ss:Color="#10673E" ss:Pattern="Solid"/>
   </Style>
+  <Style ss:ID="bold">
+   <Font ss:Bold="1"/>
+   <Interior ss:Color="#E5E7EB" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="total">
+   <Font ss:Bold="1"/>
+   <Interior ss:Color="#E8F3ED" ss:Pattern="Solid"/>
+  </Style>
  </Styles>
  <Worksheet ss:Name="${xmlEscape(spec.sheetName).slice(0, 31)}">
   <Table>
    ${row(spec.headers.map((h) => h)).replace("<Row>", '<Row ss:StyleID="header">')}
-   ${spec.rows.map(row).join("\n   ")}
+   ${spec.rows
+     .map((values, i) => {
+       const styleId = spec.rowStyles?.[i];
+       return styleId
+         ? row(values).replace("<Row>", `<Row ss:StyleID="${styleId}">`)
+         : row(values);
+     })
+     .join("\n   ")}
+   ${spec.totals ? row(spec.totals).replace("<Row>", '<Row ss:StyleID="total">') : ""}
   </Table>
  </Worksheet>
 </Workbook>`;

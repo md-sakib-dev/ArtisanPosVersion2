@@ -10,7 +10,7 @@ export interface CreditSlipData {
   name: string;
   phone: string;
   amount: number;
-  /** Pre-formatted date & time, e.g. "11Aug26 12:49:31 PM". */
+  /** Pre-formatted date & time, e.g. "11Aug 26 12:49:31 PM". */
   createdTime: string;
 }
 

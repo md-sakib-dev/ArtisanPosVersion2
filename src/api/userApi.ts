@@ -40,6 +40,75 @@ export const getUsers = async (): Promise<userResponse> => {
 };
 
 /* ------------------------------------------------------------------ */
+/* GET /api/reports/application-user — Application User report         */
+/* ------------------------------------------------------------------ */
+
+/** One row of GET /api/reports/application-user. */
+export interface ApplicationUserReportRow {
+    userId: number;
+    loginId: string;
+    employeeId: string;
+    employeeName: string;
+    createdAt: string;
+    branchName: string;
+    roleName: string;
+    currentStatus: string;
+}
+
+export interface ApplicationUserReportResponse {
+    success: boolean;
+    message: string;
+    data: ApplicationUserReportRow[];
+}
+
+const reportText = (value: unknown): string =>
+    value === null || value === undefined ? "" : String(value);
+
+/** Map one raw row to the report read model (tolerant of field drift). */
+const mapApplicationUserRow = (
+    row: Record<string, unknown>
+): ApplicationUserReportRow => ({
+    userId: Number(row.userId ?? row.id ?? 0),
+    loginId: reportText(row.loginId),
+    employeeId: reportText(row.employeeId),
+    employeeName: reportText(row.employeeName ?? row.userName),
+    createdAt: reportText(row.createdAt ?? row.createdTime),
+    branchName: reportText(row.branchName),
+    roleName: reportText(row.roleName),
+    currentStatus: reportText(row.currentStatus ?? row.status),
+});
+
+/** GET /api/reports/application-user — every application user. */
+export const getApplicationUserReport =
+    async (): Promise<ApplicationUserReportResponse> => {
+        const response = await api.get<{
+            success?: boolean;
+            message?: string;
+            data?:
+                | Record<string, unknown>[]
+                | { items?: Record<string, unknown>[] }
+                | null;
+        }>("reports/application-user");
+
+        const body = response.data;
+
+        let rows: Record<string, unknown>[] = [];
+
+        const raw = body?.data;
+        if (Array.isArray(raw)) {
+            rows = raw;
+        } else if (raw && typeof raw === "object" && Array.isArray(raw.items)) {
+            rows = raw.items;
+        }
+
+        return {
+            success: body?.success ?? true,
+            message: body?.message ?? "",
+            data: rows.map(mapApplicationUserRow),
+        };
+    };
+
+/* ------------------------------------------------------------------ */
 /* Dropdowns                                                            */
 /* ------------------------------------------------------------------ */
 

@@ -50,7 +50,7 @@ const mapStyle = (row: Record<string, unknown>): ProductStyle => {
 export const getProductStyleReport = async (): Promise<
   ProductStyleReportResponse
 > => {
-  const response = await api.get<RawResponse>("ProductStyleReports");
+  const response = await api.get<RawResponse>("reports/product-style");
   const body = response.data;
 
   let rows: Record<string, unknown>[] = [];

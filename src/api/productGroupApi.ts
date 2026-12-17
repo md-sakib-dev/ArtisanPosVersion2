@@ -35,7 +35,7 @@ interface RawResponse {
 export const getProductGroupReport = async (): Promise<
   ProductGroupReportResponse
 > => {
-  const response = await api.get<RawResponse>("ProductGroupReports");
+  const response = await api.get<RawResponse>("reports/product-group");
   const body = response.data;
 
   let rows: ProductGroup[] = [];

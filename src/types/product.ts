@@ -11,6 +11,7 @@ export interface MasterProduct {
   color: string | null;
   unitPrice: number;
   disc: number;
+  vatCategoryId: number;
   vat: number;
   productDescription: string;
   /** Stock on hand, when the lookup supplied it. */
@@ -43,6 +44,7 @@ export interface RegularSaleBarcodeProduct {
   stockQuantity: number;
   salesPrice: number;
   vatPercent: number;
+   vatCategoryId: number;
   discountPercent: number;
   allowInvoiceDiscount?: boolean;
 }

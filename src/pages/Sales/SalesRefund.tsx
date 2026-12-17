@@ -5,6 +5,7 @@ import {
   CircleAlert,
   FileText,
   Hash,
+  Loader2,
   Mail,
   Package,
   Phone,
@@ -23,6 +24,7 @@ import PendingChallanModal, {
   type PendingChallanLine,
 } from "../../components/PendingChallanModal";
 import { getCustomerByPhone } from "../../api/customerApi";
+import { refundProductReturn } from "../../api/productReturnApi";
 
 // ======================================================
 // TYPES
@@ -158,9 +160,14 @@ function SalesRefund() {
 
   const [challanNo, setChallanNo] = useState("");
 
+  /** Return request the loaded challan belongs to (needed by the refund API). */
+  const [returnId, setReturnId] = useState<number | null>(null);
+
   // ====================================================
   // UI STATE
   // ====================================================
+
+  const [isRefunding, setIsRefunding] = useState(false);
 
   const [isChallanOpen, setIsChallanOpen] = useState(false);
 
@@ -188,6 +195,7 @@ function SalesRefund() {
   const handleChallanApply = useCallback(
     (challan: PendingChallan) => {
       setChallanNo(challan.returnRequestNo);
+      setReturnId(challan.returnId);
       setCartItems(challan.lines);
 
       const phone = (challan.customerContactNumber ?? "").trim();
@@ -234,6 +242,7 @@ function SalesRefund() {
   const handleClearCart = () => {
     setCartItems([]);
     setChallanNo("");
+    setReturnId(null);
   };
 
   /* Clears every field on the page so the next refund starts blank. */
@@ -245,6 +254,7 @@ function SalesRefund() {
     setCustomerEmail("");
     setCartItems([]);
     setChallanNo("");
+    setReturnId(null);
   };
 
   // ====================================================
@@ -289,13 +299,14 @@ function SalesRefund() {
   // RETURN ACTION
   // ====================================================
 
-  const handleReturn = () => {
+  /* PATCH /api/ProductReturns/{returnId}/refund */
+  const handleReturn = async () => {
     if (!refundType) {
       showToast("Select a refund type first", "error");
       return;
     }
 
-    if (cartItems.length === 0) {
+    if (cartItems.length === 0 || returnId === null) {
       showToast("Load a pending challan first", "error");
       return;
     }
@@ -305,12 +316,34 @@ function SalesRefund() {
       return;
     }
 
-    showToast(
-      `Refund processed — ${returnAmount.toFixed(2)} BDT`,
-      "success",
-    );
+    if (isRefunding) return;
 
-    resetForm();
+    setIsRefunding(true);
+
+    try {
+      const res = await refundProductReturn(returnId, {
+        refundType,
+        creditSlipNo: isCreditSlip ? creditSlipNo.trim() : undefined,
+        refundAmount: returnAmount,
+      });
+
+      if (res.success === false) {
+        showToast(res.message || "Refund could not be processed", "error");
+        return;
+      }
+
+      showToast(
+        `Refund processed — ${returnAmount.toFixed(2)} BDT`,
+        "success",
+      );
+
+      resetForm();
+    } catch (err) {
+      console.error("Refund error:", err);
+      showToast("Refund could not be processed", "error");
+    } finally {
+      setIsRefunding(false);
+    }
   };
 
   // ====================================================
@@ -727,10 +760,15 @@ function SalesRefund() {
             <button
               type="button"
               onClick={handleReturn}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-[#0E9351] px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-[#10673E] active:scale-[0.99]"
+              disabled={isRefunding}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-[#0E9351] px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-[#10673E] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Undo2 size={16} />
-              Return
+              {isRefunding ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                <Undo2 size={16} />
+              )}
+              {isRefunding ? "Refunding..." : "Refund"}
             </button>
           </div>
         </section>

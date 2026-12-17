@@ -17,12 +17,10 @@ import VoucherEntry from './pages/Sales/VoucherEntry'
 import ProductReceive from './pages/Purchase/ProductReceive'
 import FactoryReturn from './pages/Purchase/FactoryReturn'
 import GiftVoucherReceive from './pages/Sales/GiftVoucherReceive'
-import RedeemRequest from './pages/Sales/RedeemRequest'
 import RedeemRequestApproval from './pages/Sales/RedeemRequestApproval'
 import StockTransfer from './pages/Products/StockTransfer'
 import VoucherTransfer from './pages/Sales/VoucherTransfer'
 import SalesRefund from './pages/Sales/SalesRefund'
-import ProductReturnRequest from './pages/Sales/ProductReturnRequest'
 import ProductReturnApproval from './pages/Sales/ProductReturnApproval'
 import StockUpdate from './pages/Products/StockUpdate'
 import CustomerEntry from './pages/Customers/CustomerEntry'
@@ -44,6 +42,29 @@ import PaymentTypeManagement from './pages/Admin/PaymentTypeManagement'
 import BranchManagement from './pages/Admin/BranchManagement'
 import CounterManagement from './pages/Admin/CounterManagement'
 import StockValuation from './pages/Reports/StockValuation'
+import StockSummary from './pages/Reports/StockSummary'
+import StockTransferReport from './pages/Reports/StockTransferReport'
+import ProductReceiveReport from './pages/Reports/ProductReceiveReport'
+import GiftVoucherReceiveReport from './pages/Reports/GiftVoucherReceiveReport'
+import GiftVoucherStockReport from './pages/Reports/GiftVoucherStockReport'
+import GiftVoucherTransferReport from './pages/Reports/GiftVoucherTransferReport'
+import TodaysSaleReport from './pages/Reports/TodaysSaleReport'
+import TodaysExchangeReport from './pages/Reports/TodaysExchangeReport'
+import TodaysRefundReport from './pages/Reports/TodaysRefundReport'
+import FactoryReturnReport from './pages/Reports/FactoryReturnReport'
+import TodaysCashSaleReport from './pages/Reports/TodaysCashSaleReport'
+import TodaysCreditSlipReport from './pages/Reports/TodaysCreditSlipReport'
+import TodaysMobilePaymentReport from './pages/Reports/TodaysMobilePaymentReport'
+import TodaysCardSaleReport from './pages/Reports/TodaysCardSaleReport'
+import ProductReturnReport from './pages/Reports/ProductReturnReport'
+import RedeemRequestReport from './pages/Reports/RedeemRequestReport'
+import MonthlySalesReport from './pages/Reports/MonthlySalesReport'
+import BranchListReport from './pages/Reports/BranchListReport'
+import DiscountListReport from './pages/Reports/DiscountListReport'
+import CounterListReport from './pages/Reports/CounterListReport'
+import CustomerListReport from './pages/Reports/CustomerListReport'
+import ApplicationUserReport from './pages/Reports/ApplicationUserReport'
+import SalesReport from './pages/Reports/SalesReport'
 import ChangePassword from './pages/Admin/ChangePassword'
 import MenuSetup from './pages/Admin/MenuSetup'
 import ErrorPage from './pages/ErrorPage'
@@ -75,12 +96,10 @@ function App() {
             <Route path="/productreceive" element={<ProductReceive />} />
             <Route path="/factoryreturn" element={<FactoryReturn />} />
             <Route path="/giftvoucherreceive" element={<GiftVoucherReceive />} />
-            <Route path="/redeemrequest" element={<RedeemRequest />} />
             <Route path="/redeemrequest-approval" element={<RedeemRequestApproval />} />
             <Route path="/stocktransfer" element={<StockTransfer />} />
             <Route path="/vouchertransfer" element={<VoucherTransfer />} />
             <Route path="/salesrefund" element={<SalesRefund />} />
-            <Route path="/productreturn" element={<ProductReturnRequest />} />
             <Route path="/productreturn-approval" element={<ProductReturnApproval />} />
             <Route path="/stockupdate" element={<StockUpdate />} />
             <Route path="/productmanagement" element={<ProductManagement />} />
@@ -104,6 +123,29 @@ function App() {
                 <Route path="/changepassword" element={<ChangePassword />} />
                 <Route path="/menusetup" element={<MenuSetup />} />
                 <Route path="/stockvaluation" element={<StockValuation />} />
+                <Route path="/stocksummary" element={<StockSummary />} />
+                <Route path="/stocktransferreport" element={<StockTransferReport />} />
+                <Route path="/productreceivereport" element={<ProductReceiveReport />} />
+                <Route path="/giftvoucherreceivereport" element={<GiftVoucherReceiveReport />} />
+                <Route path="/giftvoucherstockreport" element={<GiftVoucherStockReport />} />
+                <Route path="/vouchertransferreport" element={<GiftVoucherTransferReport />} />
+                <Route path="/todaysalesreport" element={<TodaysSaleReport />} />
+                <Route path="/todayexchangereport" element={<TodaysExchangeReport />} />
+                <Route path="/todayrefundreport" element={<TodaysRefundReport />} />
+                <Route path="/factoryreturnreport" element={<FactoryReturnReport />} />
+                <Route path="/todayscashsalereport" element={<TodaysCashSaleReport />} />
+                <Route path="/todayscreditslipreport" element={<TodaysCreditSlipReport />} />
+                <Route path="/todaysmobilepayreport" element={<TodaysMobilePaymentReport />} />
+                <Route path="/todayscardsalereport" element={<TodaysCardSaleReport />} />
+                <Route path="/productreturnreport" element={<ProductReturnReport />} />
+                <Route path="/redeemrequestreport" element={<RedeemRequestReport />} />
+                <Route path="/monthlysalesreport" element={<MonthlySalesReport />} />
+                <Route path="/branchlistreport" element={<BranchListReport />} />
+                <Route path="/discountlistreport" element={<DiscountListReport />} />
+                <Route path="/counterlistreport" element={<CounterListReport />} />
+                <Route path="/customerlistreport" element={<CustomerListReport />} />
+                <Route path="/applicationuserreport" element={<ApplicationUserReport />} />
+                <Route path="/salesreport" element={<SalesReport />} />
             <Route path="*" element={<ErrorPage />} />
           </Route>
 

@@ -143,6 +143,73 @@ export const getCustomers = async (
   return response.data;
 };
 
+/* ------------------------------------------------------------------ */
+/* GET /api/reports/customer-list — Customer List report               */
+/* ------------------------------------------------------------------ */
+
+/** One row of GET /api/reports/customer-list. */
+export interface CustomerListReportRow {
+  customerId: number;
+  customerName: string;
+  mobileNumber: string;
+  emailAddress: string;
+  presentAddress: string;
+  gender: string;
+  currentStatus: string;
+}
+
+export interface CustomerListReportResponse {
+  success: boolean;
+  message: string;
+  data: CustomerListReportRow[];
+}
+
+const reportText = (value: unknown): string =>
+  value === null || value === undefined ? "" : String(value);
+
+/** Map one raw row to the report read model (tolerant of field drift). */
+const mapCustomerListRow = (
+  row: Record<string, unknown>
+): CustomerListReportRow => ({
+  customerId: Number(row.customerId ?? row.id ?? 0),
+  customerName: reportText(row.customerName ?? row.name),
+  mobileNumber: reportText(row.mobileNumber ?? row.mobile ?? row.phone),
+  emailAddress: reportText(row.emailAddress ?? row.email),
+  presentAddress: reportText(row.presentAddress ?? row.address),
+  gender: reportText(row.gender),
+  currentStatus: reportText(row.currentStatus ?? row.status),
+});
+
+/** GET /api/reports/customer-list — every customer for the customer report. */
+export const getCustomerListReport =
+  async (): Promise<CustomerListReportResponse> => {
+    const response = await api.get<{
+      success?: boolean;
+      message?: string;
+      data?:
+        | Record<string, unknown>[]
+        | { items?: Record<string, unknown>[] }
+        | null;
+    }>("reports/customer-list");
+
+    const body = response.data;
+
+    let rows: Record<string, unknown>[] = [];
+
+    const raw = body?.data;
+    if (Array.isArray(raw)) {
+      rows = raw;
+    } else if (raw && typeof raw === "object" && Array.isArray(raw.items)) {
+      rows = raw.items;
+    }
+
+    return {
+      success: body?.success ?? true,
+      message: body?.message ?? "",
+      data: rows.map(mapCustomerListRow),
+    };
+  };
+
 /** POST /api/Customers */
 export const createCustomer = async (
   dto: CustomerCreateDto

@@ -83,7 +83,7 @@ const normalizeList = (body: unknown): POSCounterListResponse => {
   };
 };
 
-/** GET /api/POSCounters — all POS counters. */
+/** GET /api/POSCounters — all POS counters (management list, not the report). */
 export const getPOSCounters = async (): Promise<POSCounterListResponse> => {
   console.log("getPOSCounters");
   const response = await api.get<unknown>("POSCounters");
@@ -103,6 +103,73 @@ export const getPOSCountersByBranch = async (
   );
   return normalizeList(response.data);
 };
+
+/* ------------------------------------------------------------------ */
+/* GET /api/reports/counter-list — Counter List report                 */
+/* ------------------------------------------------------------------ */
+
+/** One row of GET /api/reports/counter-list. */
+export interface CounterListReportRow {
+  counterId: number;
+  counterCode: string;
+  counterName: string;
+  branchName: string;
+  ipAddress: string;
+  macAddress: string;
+  currentStatus: string;
+}
+
+export interface CounterListReportResponse {
+  success: boolean;
+  message: string;
+  data: CounterListReportRow[];
+}
+
+const reportText = (value: unknown): string =>
+  value === null || value === undefined ? "" : String(value);
+
+/** Map one raw row to the report read model (tolerant of field drift). */
+const mapCounterListRow = (
+  row: Record<string, unknown>
+): CounterListReportRow => ({
+  counterId: Number(row.counterId ?? row.id ?? 0),
+  counterCode: reportText(row.counterCode),
+  counterName: reportText(row.counterName ?? row.name),
+  branchName: reportText(row.branchName),
+  ipAddress: reportText(row.ipAddress),
+  macAddress: reportText(row.macAddress),
+  currentStatus: reportText(row.currentStatus ?? row.status),
+});
+
+/** GET /api/reports/counter-list — every counter for the counter report. */
+export const getCounterListReport =
+  async (): Promise<CounterListReportResponse> => {
+    const response = await api.get<{
+      success?: boolean;
+      message?: string;
+      data?:
+        | Record<string, unknown>[]
+        | { items?: Record<string, unknown>[] }
+        | null;
+    }>("reports/counter-list");
+
+    const body = response.data;
+
+    let rows: Record<string, unknown>[] = [];
+
+    const raw = body?.data;
+    if (Array.isArray(raw)) {
+      rows = raw;
+    } else if (raw && typeof raw === "object" && Array.isArray(raw.items)) {
+      rows = raw.items;
+    }
+
+    return {
+      success: body?.success ?? true,
+      message: body?.message ?? "",
+      data: rows.map(mapCounterListRow),
+    };
+  };
 
 /* ------------------------------------------------------------------ */
 /* Create                                                              */

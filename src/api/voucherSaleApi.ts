@@ -196,3 +196,97 @@ export const createVoucherSale = async (
 
   return response.data;
 };
+
+/* ------------------------------------------------------------------ */
+/* Gift Voucher Sale Report                                            */
+/* ------------------------------------------------------------------ */
+
+/** One row of GET /api/reports/gift-voucher-sale. */
+export interface GiftVoucherSaleReportRow {
+  invoiceNo: string;
+  createdTime: string;
+  voucherNumber: string;
+  voucherAmount: number;
+  discountPercent: number;
+  discountAmount: number;
+  soldAmount: number;
+  expireDate: string;
+  paymentType: string;
+}
+
+export interface GiftVoucherSaleReportResponse {
+  success: boolean;
+  message: string;
+  data: GiftVoucherSaleReportRow[];
+  totalCount: number;
+}
+
+interface RawGiftVoucherSaleReportResponse {
+  success?: boolean;
+  message?: string;
+  data?:
+    | Record<string, unknown>[]
+    | {
+        items?: Record<string, unknown>[];
+        totalCount?: number;
+      }
+    | null;
+}
+
+const mapGiftVoucherSaleReportRow = (
+  row: Record<string, unknown>
+): GiftVoucherSaleReportRow => {
+  const text = (value: unknown): string =>
+    typeof value === "string" ? value : value == null ? "" : String(value);
+
+  const money = (value: unknown): number => {
+    const parsed = Number(value ?? 0);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+
+  return {
+    invoiceNo: text(row.invoiceNo),
+    createdTime: text(row.createdTime),
+    voucherNumber: text(row.voucherNumber ?? row.voucherSerial),
+    voucherAmount: money(row.voucherAmount),
+    discountPercent: money(row.discountPercent),
+    discountAmount: money(row.discountAmount ?? row.discountAmt),
+    soldAmount: money(row.soldAmount),
+    expireDate: text(row.expireDate),
+    paymentType: text(row.paymentType),
+  };
+};
+
+/**
+ * GET /api/reports/gift-voucher-sale
+ *
+ * Gift vouchers sold between two dates (inclusive).
+ */
+export const getGiftVoucherSaleReport = async (
+  startDate: string,
+  endDate: string
+): Promise<GiftVoucherSaleReportResponse> => {
+  const response = await api.get<RawGiftVoucherSaleReportResponse>(
+    "reports/gift-voucher-sale",
+    { params: { startDate, endDate } }
+  );
+
+  const body = response.data;
+  const raw = body?.data;
+
+  const rows: Record<string, unknown>[] = Array.isArray(raw)
+    ? raw
+    : Array.isArray(raw?.items)
+      ? raw.items
+      : [];
+
+  return {
+    success: body?.success ?? true,
+    message: body?.message ?? "",
+    data: rows.map(mapGiftVoucherSaleReportRow),
+    totalCount:
+      raw && !Array.isArray(raw)
+        ? Number(raw.totalCount ?? rows.length)
+        : rows.length,
+  };
+};

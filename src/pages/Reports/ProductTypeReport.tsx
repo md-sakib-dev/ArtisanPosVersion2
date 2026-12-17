@@ -58,7 +58,8 @@ function Toast({
 
 const ProductTypeReport = () => {
   const [types, setTypes] = useState<ProductType[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [loadKey, setLoadKey] = useState(0);
   const { exportToExcel, isExporting } = useExcelExport();
   const [toast, setToast] = useState<{
     message: string;
@@ -66,6 +67,8 @@ const ProductTypeReport = () => {
   } | null>(null);
 
   useEffect(() => {
+    if (loadKey === 0) return;
+
     let cancelled = false;
 
     const load = async () => {
@@ -105,7 +108,7 @@ const ProductTypeReport = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadKey]);
 
   const sortedTypes = useMemo(
     () => [...types].sort((a, b) => a.productTypeId - b.productTypeId),
@@ -193,6 +196,16 @@ const ProductTypeReport = () => {
               )}
             </div>
 
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setLoadKey((key) => key + 1)}
+                disabled={loading}
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-[#10673E] px-3.5 text-[12.5px] font-semibold text-white shadow-sm transition-all duration-200 hover:bg-[#0D5A35] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {loading ? "Loading..." : "Load"}
+              </button>
+
             {!loading && sortedTypes.length > 0 && (
               <ExportButton
                 onClick={() =>
@@ -204,8 +217,9 @@ const ProductTypeReport = () => {
                   })
                 }
                 loading={isExporting}
-              />
-            )}
+                />
+              )}
+            </div>
           </div>
 
           {/* Grid — flex-1 gives the grid its full available height */}

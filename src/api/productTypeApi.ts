@@ -48,7 +48,7 @@ const mapType = (row: Record<string, unknown>): ProductType => {
 export const getProductTypeReport = async (): Promise<
   ProductTypeReportResponse
 > => {
-  const response = await api.get<RawResponse>("ProductTypeReports");
+  const response = await api.get<RawResponse>("reports/product-type");
   const body = response.data;
 
   let rows: Record<string, unknown>[] = [];

@@ -50,7 +50,7 @@ const mapCategory = (row: Record<string, unknown>): ProductCategory => {
 export const getProductCategoryReport = async (): Promise<
   ProductCategoryReportResponse
 > => {
-  const response = await api.get<RawResponse>("ProductCategoryReports");
+  const response = await api.get<RawResponse>("reports/product-category");
   const body = response.data;
 
   let rows: Record<string, unknown>[] = [];

@@ -87,3 +87,11 @@ export const formatReceiptDate = (date: Date): string => {
 
   return `${day}${month}${year} ${time} ${meridiem}`;
 };
+
+/** "13Oct 26 04:48:41 PM" — same as formatReceiptDate, with a space before the year. */
+export const formatCreditSlipDate = (date: Date): string => {
+  const [datePart, ...rest] = formatReceiptDate(date).split(" ");
+
+  /* "13Oct26" -> "13Oct 26" */
+  return [datePart.slice(0, 5), datePart.slice(5), ...rest].join(" ");
+};

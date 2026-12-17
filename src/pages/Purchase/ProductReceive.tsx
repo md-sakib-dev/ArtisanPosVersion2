@@ -1045,6 +1045,18 @@ function ProductReceive() {
       return;
     }
 
+    /* Receiver remarks are mandatory. */
+
+    if (remarks.trim() === "") {
+
+      showToast(
+        "Receiver remarks are required",
+        "error"
+      );
+
+      return;
+    }
+
     /*
      * IMPORTANT:
      *
@@ -2166,6 +2178,9 @@ function ProductReceive() {
               "
             >
               Receiver Remarks
+
+              <span className="text-red-500">*
+              </span>
             </label>
 
             <textarea
@@ -2176,7 +2191,7 @@ function ProductReceive() {
                 )
               }
               rows={2}
-              placeholder="Add receiving notes (optional)"
+              placeholder="Enter receiving remarks (required)"
               className="
                 h-14
                 w-full

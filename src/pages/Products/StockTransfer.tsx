@@ -23,7 +23,20 @@ import {
 } from "react";
 
 import { getCurrentStockByBarcode } from "../../api/currentStockApi";
-import { getBranchDropdown } from "../../api/branchApi";
+import {
+  getCurrentStocks,
+  type CurrentStock,
+} from "../../api/currentStocksApi";
+import StockProductPickerModal from "../../components/StockProductPickerModal";
+import StockTransferChallan, {
+  type ChallanData,
+  type ChallanItem,
+} from "../../components/StockTransferChallan";
+import {
+  getBranchDropdown,
+  getBranches,
+  type Branch,
+} from "../../api/branchApi";
 import { createStockTransfer } from "../../api/stockTransferApi";
 import { useAuth } from "../../contexts/AuthContext";
 
@@ -39,6 +52,15 @@ interface StockProduct {
   description: string;
   unit: string;
   stockQty: number;
+  /* Attributes printed on the stock transfer challan. */
+  group?: string;
+  type?: string;
+  category?: string;
+  style?: string;
+  brand?: string;
+  size?: string;
+  color?: string;
+  price?: number;
 }
 
 interface TransferItem extends StockProduct {
@@ -95,25 +117,6 @@ const readOnlyInputClass = `
   outline-none
 `;
 
-const secondaryButtonClass = `
-  inline-flex
-  h-9
-  items-center
-  justify-center
-  gap-1.5
-  rounded-md
-  border
-  border-[#DDE5DF]
-  bg-white
-  px-3.5
-  text-xs
-  font-medium
-  text-[#10673E]
-  transition
-  hover:border-[#0E9351]
-  hover:bg-[#F1F8F3]
-  active:scale-[0.98]
-`;
 
 
 // ======================================================
@@ -159,385 +162,6 @@ function Field({
 
 
 // ======================================================
-// VIEW CHALLAN MODAL
-// ======================================================
-
-interface ViewChallanModalProps {
-  open: boolean;
-  challanNo: string;
-  transferTo: string;
-  items: TransferItem[];
-  onClose: () => void;
-}
-
-function ViewChallanModal({
-  open,
-  challanNo,
-  transferTo,
-  items,
-  onClose,
-}: ViewChallanModalProps) {
-
-  if (!open) {
-    return null;
-  }
-
-  const totalTransferQty = items.reduce(
-    (total, item) =>
-      total + item.transferQty,
-    0
-  );
-
-  const today = new Date().toLocaleDateString(
-    "en-GB",
-    {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    }
-  );
-
-  return (
-    <div
-      className="
-        fixed
-        inset-0
-        z-50
-        flex
-        items-center
-        justify-center
-        bg-black/40
-        p-4
-        backdrop-blur-[2px]
-      "
-      style={{
-        animation: "st-fade 150ms ease-out",
-      }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-
-      <div
-        className="
-          flex
-          max-h-[80vh]
-          w-full
-          max-w-2xl
-          flex-col
-          overflow-hidden
-          rounded-xl
-          border
-          border-[#DDE5DF]
-          bg-white
-          shadow-2xl
-        "
-        style={{
-          animation: "st-pop 180ms ease-out",
-        }}
-      >
-
-        {/* MODAL HEADER */}
-
-        <div className="
-          flex
-          shrink-0
-          items-center
-          justify-between
-          border-b
-          border-[#E6EAE3]
-          bg-[#F1F8F3]
-          px-4
-          py-3
-        ">
-
-          <div className="
-            flex
-            items-center
-            gap-2
-          ">
-
-            <div className="
-              flex
-              h-7
-              w-7
-              items-center
-              justify-center
-              rounded-md
-              bg-[#10673E]
-              text-white
-            ">
-              <ClipboardList size={14} />
-            </div>
-
-            <div>
-
-              <h2 className="
-                text-sm
-                font-semibold
-                text-[#17231D]
-              ">
-                Transfer Challan
-              </h2>
-
-              <p className="
-                text-[9px]
-                text-[#66736B]
-              ">
-                {challanNo} · {today}
-              </p>
-
-            </div>
-
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="
-              rounded-md
-              p-1.5
-              text-[#66736B]
-              transition
-              hover:bg-[#F1F8F3]
-              hover:text-[#10673E]
-            "
-          >
-            <X size={18} />
-          </button>
-
-        </div>
-
-
-        {/* MODAL META STRIP */}
-
-        <div className="
-          flex
-          shrink-0
-          flex-wrap
-          items-center
-          gap-x-6
-          gap-y-1
-          border-b
-          border-[#ECEFEA]
-          bg-white
-          px-4
-          py-2
-          text-[10px]
-          text-[#66736B]
-        ">
-
-          <span>
-            Transfer To:{" "}
-            <b className="text-[#17231D]">
-              {transferTo || "—"}
-            </b>
-          </span>
-
-          <span>
-            Total Items:{" "}
-            <b className="text-[#17231D]">
-              {items.length}
-            </b>
-          </span>
-
-          <span>
-            Total Qty:{" "}
-            <b className="text-[#17231D]">
-              {totalTransferQty}
-            </b>
-          </span>
-
-        </div>
-
-
-        {/* MODAL BODY */}
-
-        <div className="
-          min-h-0
-          flex-1
-          overflow-auto
-        ">
-
-          <table className="
-            w-full
-            min-w-[520px]
-            border-collapse
-            text-xs
-          ">
-
-            <thead className="
-              sticky
-              top-0
-              z-10
-              bg-[#10673E]
-              text-white
-            ">
-
-              <tr>
-
-                <th className="
-                  px-3
-                  py-2.5
-                  text-center
-                  text-[10px]
-                  font-semibold
-                ">
-                  Sl No
-                </th>
-
-                <th className="
-                  px-3
-                  py-2.5
-                  text-left
-                  text-[10px]
-                  font-semibold
-                ">
-                  Barcode
-                </th>
-
-                <th className="
-                  px-3
-                  py-2.5
-                  text-left
-                  text-[10px]
-                  font-semibold
-                ">
-                  Product Name
-                </th>
-
-                <th className="
-                  px-3
-                  py-2.5
-                  text-center
-                  text-[10px]
-                  font-semibold
-                ">
-                  Transfer Qty
-                </th>
-
-                <th className="
-                  px-3
-                  py-2.5
-                  text-center
-                  text-[10px]
-                  font-semibold
-                ">
-                  Unit
-                </th>
-
-              </tr>
-
-            </thead>
-
-            <tbody>
-
-              {items.map((item, index) => (
-
-                <tr
-                  key={item.id}
-                  className="
-                    border-b
-                    border-[#ECEFEA]
-                    transition-colors
-                    hover:bg-[#F1F8F3]
-                  "
-                >
-
-                  <td className="
-                    px-3
-                    py-2.5
-                    text-center
-                    tabular-nums
-                    text-[#8A938B]
-                  ">
-                    {index + 1}
-                  </td>
-
-                  <td className="
-                    px-3
-                    py-2.5
-                    font-mono
-                    text-[11px]
-                    text-[#66736B]
-                  ">
-                    {item.barcode}
-                  </td>
-
-                  <td className="
-                    px-3
-                    py-2.5
-                    font-medium
-                    text-[#17231D]
-                  ">
-                    {item.name}
-                  </td>
-
-                  <td className="
-                    px-3
-                    py-2.5
-                    text-center
-                    font-semibold
-                    tabular-nums
-                    text-[#10673E]
-                  ">
-                    {item.transferQty}
-                  </td>
-
-                  <td className="
-                    px-3
-                    py-2.5
-                    text-center
-                    text-[#66736B]
-                  ">
-                    {item.unit}
-                  </td>
-
-                </tr>
-              ))}
-
-            </tbody>
-
-          </table>
-
-        </div>
-
-
-        {/* MODAL FOOTER */}
-
-        <div className="
-          flex
-          shrink-0
-          items-center
-          justify-end
-          gap-2
-          border-t
-          border-[#E6EAE3]
-          bg-[#FAFBF9]
-          px-4
-          py-2.5
-        ">
-
-          <button
-            type="button"
-            onClick={onClose}
-            className={secondaryButtonClass}
-          >
-            Close
-          </button>
-
-        </div>
-
-      </div>
-
-    </div>
-  );
-}
-
-
-// ======================================================
 // STOCK TRANSFER (MAIN)
 // ======================================================
 
@@ -547,13 +171,10 @@ function StockTransfer() {
   const myBranchId = user?.branchId ?? 0;
 
   // ====================================================
-  // PRODUCT OUT TYPE DROPDOWN (placeholder options)
+  // PRODUCT OUT TYPE — the transfer is always a branch transfer
   // ====================================================
 
-  const productOutTypeOptions = [
-    { value: 1, text: "Branch Transfer" },
-    { value: 2, text: "Warehouse Transfer" },
-  ];
+  const productOutType = "Branch Transfer";
 
   // ====================================================
   // DESTINATION BRANCH DROPDOWN (from API, minus my own)
@@ -567,6 +188,9 @@ function StockTransfer() {
   const [branchOptions, setBranchOptions] = useState<BranchOption[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(true);
 
+  /* Full branch records — the challan needs the branch name and VAT no. */
+  const [branches, setBranches] = useState<Branch[]>([]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -574,7 +198,10 @@ function StockTransfer() {
       setBranchesLoading(true);
 
       try {
-        const response = await getBranchDropdown();
+        const [response, branchList] = await Promise.all([
+          getBranchDropdown(),
+          getBranches().catch(() => null),
+        ]);
 
         if (cancelled) return;
 
@@ -585,6 +212,8 @@ function StockTransfer() {
             (opt) => opt.value !== myBranchId
           )
         );
+
+        setBranches(branchList?.data ?? []);
       } catch (error) {
         console.error("Failed to load branch dropdown:", error);
         if (!cancelled) setBranchOptions([]);
@@ -605,9 +234,6 @@ function StockTransfer() {
   // ====================================================
 
   const [transferTo, setTransferTo] =
-    useState<string>("");
-
-  const [productOutType, setProductOutType] =
     useState<string>("");
 
   const [barcodeInput, setBarcodeInput] =
@@ -643,12 +269,26 @@ function StockTransfer() {
   // UI STATE
   // ====================================================
 
-  const [isModalOpen, setIsModalOpen] =
+  /* Challan snapshot — set on save (printed) or on View Challan. */
+  const [challanData, setChallanData] =
+    useState<ChallanData | null>(null);
+
+  const [challanAutoPrint, setChallanAutoPrint] =
     useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
 
   const [toast, setToast] = useState<Toast>(null);
+
+  /* Product picker modal (Search button) */
+  const [isProductModalOpen, setIsProductModalOpen] =
+    useState(false);
+
+  const [stockList, setStockList] =
+    useState<CurrentStock[]>([]);
+
+  const [stockListLoading, setStockListLoading] =
+    useState(false);
 
 
   // ====================================================
@@ -698,6 +338,14 @@ function StockTransfer() {
             description: response.data.shortName,
             unit: "Pcs",
             stockQty: response.data.quantity,
+            group: response.data.productGroup ?? "",
+            type: response.data.productType ?? "",
+            category: response.data.productCategory ?? "",
+            style: response.data.productStyle ?? "",
+            brand: response.data.productBrand ?? "",
+            size: response.data.productSize ?? "",
+            color: response.data.productColor ?? "",
+            price: response.data.salesPrice,
           };
 
           setFoundProduct(product);
@@ -745,6 +393,75 @@ function StockTransfer() {
     }
 
     await lookupBarcode(barcodeInput);
+  };
+
+
+  // ====================================================
+  // PRODUCT PICKER — GET /api/CurrentStocks
+  // ====================================================
+
+  const openProductPicker = async () => {
+
+    setIsProductModalOpen(true);
+    setStockListLoading(true);
+
+    try {
+      const response = await getCurrentStocks();
+
+      if (response.success && Array.isArray(response.data)) {
+        setStockList(response.data);
+      } else {
+        setStockList([]);
+        showToast(
+          response.message || "Failed to load the product list",
+          "error"
+        );
+      }
+    } catch (error) {
+      console.error("Failed to load the product list:", error);
+      setStockList([]);
+      showToast(
+        "Failed to load the product list",
+        "error"
+      );
+    } finally {
+      setStockListLoading(false);
+    }
+  };
+
+
+  // ====================================================
+  // PICK PRODUCT — fills barcode + product fields
+  // ====================================================
+
+  const handlePickProduct = (stock: CurrentStock) => {
+
+    setBarcodeInput(stock.barcode);
+
+    /* Product Name / Description / Stock Qty read from foundProduct. */
+    setFoundProduct({
+      productId: stock.productId,
+      barcode: stock.barcode,
+      name: stock.fullName || stock.shortName,
+      description: stock.shortName,
+      unit: "Pcs",
+      stockQty: stock.quantity,
+      group: stock.productGroup ?? "",
+      type: stock.productType ?? "",
+      category: stock.productCategory ?? "",
+      style: stock.productStyle ?? "",
+      brand: stock.productBrand ?? "",
+      size: stock.productSize ?? "",
+      color: stock.productColor ?? "",
+      price: stock.salesPrice,
+    });
+
+    setIsProductModalOpen(false);
+
+    showToast(
+      `${stock.fullName || stock.shortName} selected — set the qty and press Add`,
+      "success"
+    );
   };
 
 
@@ -866,6 +583,104 @@ function StockTransfer() {
 
 
   // ====================================================
+  // CHALLAN — destination branch, items & number
+  // ====================================================
+
+  const destinationBranch = branches.find(
+    (branch) => branch.branchId === Number(transferTo)
+  );
+
+  const branchName =
+    destinationBranch?.branchName ??
+    branchOptions.find(
+      (option) => option.value === Number(transferTo)
+    )?.text ??
+    "";
+
+  const vatRegNo = destinationBranch?.vatRegNo ?? "";
+
+  const isoDate = (date: Date): string =>
+    [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0"),
+    ].join("-");
+
+  const buildChallanItems = (
+    sourceItems: TransferItem[]
+  ): ChallanItem[] =>
+    sourceItems.map((item) => ({
+      barcode: item.barcode,
+      group: item.group ?? "",
+      type: item.type ?? "",
+      category: item.category ?? "",
+      style: item.style ?? "",
+      brand: item.brand ?? "",
+      size: item.size ?? "",
+      color: item.color ?? "",
+      price: item.price ?? 0,
+      qty: item.transferQty,
+    }));
+
+  const buildChallanData = (
+    challanNo: string,
+    sourceItems: TransferItem[]
+  ): ChallanData => ({
+    challanNo,
+    challanDate: isoDate(new Date()),
+    branchName,
+    vatRegNo,
+    items: buildChallanItems(sourceItems),
+    preparedBy: user?.displayName || user?.username || "",
+  });
+
+  /* Challan number from the save response (field names vary), otherwise a
+     date-stamped fallback so the barcode always carries a value. */
+  const resolveChallanNo = (saved: unknown, draft = false): string => {
+    if (saved && typeof saved === "object") {
+      const row = saved as Record<string, unknown>;
+
+      for (const key of [
+        "transferNo",
+        "challanNo",
+        "recordNo",
+        "transferCode",
+        "outNo",
+        "code",
+      ]) {
+        const value = row[key];
+
+        if (typeof value === "string" && value.trim()) {
+          return value.trim();
+        }
+
+        if (typeof value === "number" && value > 0) {
+          return String(value);
+        }
+      }
+
+      const id = Number(row.transferId ?? row.id ?? 0);
+
+      if (id > 0) {
+        return `ST-${new Date().getFullYear()}-${String(id).padStart(
+          4,
+          "0"
+        )}`;
+      }
+    }
+
+    const now = new Date();
+
+    return `ST-${isoDate(now).replace(/-/g, "")}${draft ? "-DRAFT" : ""}`;
+  };
+
+  const closeChallan = useCallback(() => {
+    setChallanData(null);
+    setChallanAutoPrint(false);
+  }, []);
+
+
+  // ====================================================
   // SAVE
   // ====================================================
 
@@ -874,14 +689,6 @@ function StockTransfer() {
     if (items.length === 0) {
       showToast(
         "No items staged for transfer",
-        "error"
-      );
-      return;
-    }
-
-    if (!productOutType) {
-      showToast(
-        "Select a product out type first",
         "error"
       );
       return;
@@ -934,10 +741,18 @@ function StockTransfer() {
         "success"
       );
 
+      /* Print the challan for the saved transfer, then clear the form. */
+      setChallanData(
+        buildChallanData(
+          resolveChallanNo(response.data),
+          items
+        )
+      );
+      setChallanAutoPrint(true);
+
       setItems([]);
       setRemarks("");
       setTransferTo("");
-      setProductOutType("");
     } catch (error) {
       console.error("Save transfer failed:", error);
       showToast(
@@ -964,7 +779,19 @@ function StockTransfer() {
       return;
     }
 
-    setIsModalOpen(true);
+    if (!transferTo) {
+      showToast(
+        "Select a transfer destination first",
+        "error"
+      );
+      return;
+    }
+
+    /* Preview only — the challan number is issued once it is saved. */
+    setChallanData(
+      buildChallanData(resolveChallanNo(null, true), items)
+    );
+    setChallanAutoPrint(false);
   };
 
 
@@ -1112,34 +939,18 @@ function StockTransfer() {
             icon={<Package size={13} />}
           >
 
-            <select
+            <input
+              type="text"
               value={productOutType}
-              onChange={(e) =>
-                setProductOutType(e.target.value)
-              }
+              readOnly
               className={`
                 ${smallInputClass}
-                ${
-                  productOutType
-                    ? ""
-                    : "text-[#9AA29C]"
-                }
+                cursor-default
+                bg-[#F5F7F3]
+                font-semibold
+                text-[#17231D]
               `}
-            >
-              <option value="" disabled>
-                Select out type
-              </option>
-
-              {productOutTypeOptions.map((option) => (
-                <option
-                  key={option.value}
-                  value={option.text}
-                >
-                  {option.text}
-                </option>
-              ))}
-
-            </select>
+            />
 
           </Field>
 
@@ -1249,7 +1060,7 @@ function StockTransfer() {
 
             <button
               type="button"
-              onClick={() => void handleSearch()}
+              onClick={() => void openProductPicker()}
               disabled={lookupLoading}
               className="
                 inline-flex
@@ -1884,15 +1695,25 @@ function StockTransfer() {
       {/* VIEW CHALLAN MODAL */}
       {/* ================================================= */}
 
-      <ViewChallanModal
-        open={isModalOpen}
-        challanNo="ST-2026-0001"
-        transferTo={transferTo}
-        items={items}
+      <StockProductPickerModal
+        open={isProductModalOpen}
+        products={stockList}
+        loading={stockListLoading}
+        initialQuery={barcodeInput}
+        onPick={handlePickProduct}
         onClose={() =>
-          setIsModalOpen(false)
+          setIsProductModalOpen(false)
         }
       />
+
+
+      {challanData && (
+        <StockTransferChallan
+          data={challanData}
+          autoPrint={challanAutoPrint}
+          onClose={closeChallan}
+        />
+      )}
 
 
       {/* ================================================= */}

@@ -17,6 +17,7 @@ import {
 
 import {
   useCallback,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -27,9 +28,20 @@ import {
   type CurrentStock,
 } from "../../api/currentStockApi";
 import {
+  getFactoryReturns,
   saveFactoryReturn,
   type FactoryReturnDetailDto,
 } from "../../api/factoryReturnApi";
+import { getBranches, type Branch } from "../../api/branchApi";
+import {
+  getCurrentStocks,
+  type CurrentStock as StockListRow,
+} from "../../api/currentStocksApi";
+import StockProductPickerModal from "../../components/StockProductPickerModal";
+import StockTransferChallan, {
+  type ChallanData,
+  type ChallanItem,
+} from "../../components/StockTransferChallan";
 import { useAuth } from "../../contexts/AuthContext";
 
 
@@ -44,6 +56,15 @@ interface FactoryProduct {
   shortName: string;
   fullName: string;
   stockQty: number;
+  /* Attributes printed on the factory return challan. */
+  group?: string;
+  type?: string;
+  category?: string;
+  style?: string;
+  brand?: string;
+  size?: string;
+  color?: string;
+  price?: number;
 }
 
 interface ReturnItem extends FactoryProduct {
@@ -59,6 +80,14 @@ function toFactoryProduct(stock: CurrentStock): FactoryProduct {
     shortName: stock.shortName,
     fullName: stock.fullName,
     stockQty: stock.quantity,
+    group: stock.productGroup ?? "",
+    type: stock.productType ?? "",
+    category: stock.productCategory ?? "",
+    style: stock.productStyle ?? "",
+    brand: stock.productBrand ?? "",
+    size: stock.productSize ?? "",
+    color: stock.productColor ?? "",
+    price: stock.salesPrice,
   };
 }
 
@@ -106,25 +135,6 @@ const readOnlyInputClass = `
   outline-none
 `;
 
-const secondaryButtonClass = `
-  inline-flex
-  h-9
-  items-center
-  justify-center
-  gap-1.5
-  rounded-md
-  border
-  border-[#DDE5DF]
-  bg-white
-  px-3.5
-  text-xs
-  font-medium
-  text-[#10673E]
-  transition
-  hover:border-[#0E9351]
-  hover:bg-[#F1F8F3]
-  active:scale-[0.98]
-`;
 
 
 // ======================================================
@@ -170,365 +180,6 @@ function Field({
 
 
 // ======================================================
-// VIEW CHALLAN MODAL
-// ======================================================
-
-interface ViewChallanModalProps {
-  open: boolean;
-  challanNo: string;
-  returnFor: string;
-  items: ReturnItem[];
-  onClose: () => void;
-}
-
-function ViewChallanModal({
-  open,
-  challanNo,
-  returnFor,
-  items,
-  onClose,
-}: ViewChallanModalProps) {
-
-  if (!open) {
-    return null;
-  }
-
-  const totalReturnQty = items.reduce(
-    (total, item) => total + item.returnQty,
-    0
-  );
-
-  const today = new Date().toLocaleDateString(
-    "en-GB",
-    {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    }
-  );
-
-  return (
-    <div
-      className="
-        fixed
-        inset-0
-        z-50
-        flex
-        items-center
-        justify-center
-        bg-black/40
-        p-4
-        backdrop-blur-[2px]
-      "
-      style={{
-        animation: "fr-fade 150ms ease-out",
-      }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-
-      <div
-        className="
-          flex
-          max-h-[80vh]
-          w-full
-          max-w-2xl
-          flex-col
-          overflow-hidden
-          rounded-xl
-          border
-          border-[#DDE5DF]
-          bg-white
-          shadow-2xl
-        "
-        style={{
-          animation: "fr-pop 180ms ease-out",
-        }}
-      >
-
-        {/* MODAL HEADER */}
-
-        <div className="
-          flex
-          shrink-0
-          items-center
-          justify-between
-          border-b
-          border-[#E6EAE3]
-          bg-[#F1F8F3]
-          px-4
-          py-3
-        ">
-
-          <div className="
-            flex
-            items-center
-            gap-2
-          ">
-
-            <div className="
-              flex
-              h-7
-              w-7
-              items-center
-              justify-center
-              rounded-md
-              bg-[#10673E]
-              text-white
-            ">
-              <ClipboardList size={14} />
-            </div>
-
-            <div>
-
-              <h2 className="
-                text-sm
-                font-semibold
-                text-[#17231D]
-              ">
-                Return Challan
-              </h2>
-
-              <p className="
-                text-[9px]
-                text-[#66736B]
-              ">
-                {challanNo} · {today}
-              </p>
-
-            </div>
-
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="
-              rounded-md
-              p-1.5
-              text-[#66736B]
-              transition
-              hover:bg-[#F1F8F3]
-              hover:text-[#10673E]
-            "
-          >
-            <X size={18} />
-          </button>
-
-        </div>
-
-
-        {/* MODAL META STRIP */}
-
-        <div className="
-          flex
-          shrink-0
-          flex-wrap
-          items-center
-          gap-x-6
-          gap-y-1
-          border-b
-          border-[#ECEFEA]
-          bg-white
-          px-4
-          py-2
-          text-[10px]
-          text-[#66736B]
-        ">
-
-          <span>
-            Return For:{" "}
-            <b className="text-[#17231D]">
-              {returnFor}
-            </b>
-          </span>
-
-          <span>
-            Total Items:{" "}
-            <b className="text-[#17231D]">
-              {items.length}
-            </b>
-          </span>
-
-          <span>
-            Total Qty:{" "}
-            <b className="text-[#17231D]">
-              {totalReturnQty}
-            </b>
-          </span>
-
-        </div>
-
-
-        {/* MODAL BODY */}
-
-        <div className="
-          min-h-0
-          flex-1
-          overflow-auto
-        ">
-
-          <table className="
-            w-full
-            min-w-[520px]
-            border-collapse
-            text-xs
-          ">
-
-            <thead className="
-              sticky
-              top-0
-              z-10
-              bg-[#10673E]
-              text-white
-            ">
-
-              <tr>
-
-                <th className="
-                  px-3
-                  py-2.5
-                  text-center
-                  text-[10px]
-                  font-semibold
-                ">
-                  Sl No
-                </th>
-
-                <th className="
-                  px-3
-                  py-2.5
-                  text-left
-                  text-[10px]
-                  font-semibold
-                ">
-                  Barcode
-                </th>
-
-                <th className="
-                  px-3
-                  py-2.5
-                  text-left
-                  text-[10px]
-                  font-semibold
-                ">
-                  Product Name (Full)
-                </th>
-
-                <th className="
-                  px-3
-                  py-2.5
-                  text-center
-                  text-[10px]
-                  font-semibold
-                ">
-                  Return Qty
-                </th>
-
-              </tr>
-
-            </thead>
-
-            <tbody>
-
-              {items.map((item, index) => (
-
-                <tr
-                  key={item.id}
-                  className="
-                    border-b
-                    border-[#ECEFEA]
-                    transition-colors
-                    hover:bg-[#F1F8F3]
-                  "
-                >
-
-                  <td className="
-                    px-3
-                    py-2.5
-                    text-center
-                    tabular-nums
-                    text-[#8A938B]
-                  ">
-                    {index + 1}
-                  </td>
-
-                  <td className="
-                    px-3
-                    py-2.5
-                    font-mono
-                    text-[11px]
-                    text-[#66736B]
-                  ">
-                    {item.barcode}
-                  </td>
-
-                  <td className="
-                    px-3
-                    py-2.5
-                    font-medium
-                    text-[#17231D]
-                  ">
-                    {item.fullName}
-                  </td>
-
-                  <td className="
-                    px-3
-                    py-2.5
-                    text-center
-                    font-semibold
-                    tabular-nums
-                    text-[#10673E]
-                  ">
-                    {item.returnQty}
-                  </td>
-
-                </tr>
-              ))}
-
-            </tbody>
-
-          </table>
-
-        </div>
-
-
-        {/* MODAL FOOTER */}
-
-        <div className="
-          flex
-          shrink-0
-          items-center
-          justify-end
-          gap-2
-          border-t
-          border-[#E6EAE3]
-          bg-[#FAFBF9]
-          px-4
-          py-2.5
-        ">
-
-          <button
-            type="button"
-            onClick={onClose}
-            className={secondaryButtonClass}
-          >
-            Close
-          </button>
-
-        </div>
-
-      </div>
-
-    </div>
-  );
-}
-
-
-// ======================================================
 // FACTORY RETURN (MAIN)
 // ======================================================
 
@@ -536,6 +187,27 @@ function FactoryReturn() {
 
   /* Logged-in user — outFromBranchId is taken from the login branch. */
   const { user } = useAuth();
+
+  const myBranchId = user?.branchId ?? 0;
+
+  /* Branch records — the challan prints this branch's name and VAT no. */
+  const [branches, setBranches] = useState<Branch[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getBranches()
+      .then((response) => {
+        if (!cancelled) setBranches(response.data ?? []);
+      })
+      .catch((error) => {
+        console.error("Failed to load branches:", error);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // ====================================================
   // PRODUCT ENTRY STATE
@@ -580,10 +252,24 @@ function FactoryReturn() {
   // UI STATE
   // ====================================================
 
-  const [isModalOpen, setIsModalOpen] =
+  /* Challan snapshot — set on save (printed) or on View Challan. */
+  const [challanData, setChallanData] =
+    useState<ChallanData | null>(null);
+
+  const [challanAutoPrint, setChallanAutoPrint] =
     useState(false);
 
   const [toast, setToast] = useState<Toast>(null);
+
+  /* Product picker modal (Search button) */
+  const [isProductModalOpen, setIsProductModalOpen] =
+    useState(false);
+
+  const [stockList, setStockList] =
+    useState<StockListRow[]>([]);
+
+  const [stockListLoading, setStockListLoading] =
+    useState(false);
 
 
   // ====================================================
@@ -769,11 +455,70 @@ function FactoryReturn() {
 
 
   // ====================================================
-  // SEARCH (FOCUS BARCODE)
+  // PRODUCT PICKER — GET /api/CurrentStocks
   // ====================================================
 
-  const handleSearch = () => {
-    barcodeRef.current?.focus();
+  const openProductPicker = async () => {
+
+    setIsProductModalOpen(true);
+    setStockListLoading(true);
+
+    try {
+      const response = await getCurrentStocks();
+
+      if (response.success && Array.isArray(response.data)) {
+        setStockList(response.data);
+      } else {
+        setStockList([]);
+        showToast(
+          response.message || "Failed to load the product list",
+          "error"
+        );
+      }
+    } catch (error) {
+      console.error("Failed to load the product list:", error);
+      setStockList([]);
+      showToast(
+        "Failed to load the product list",
+        "error"
+      );
+    } finally {
+      setStockListLoading(false);
+    }
+  };
+
+
+  // ====================================================
+  // PICK PRODUCT — fills barcode + product fields
+  // ====================================================
+
+  const handlePickProduct = (stock: StockListRow) => {
+
+    setBarcodeInput(stock.barcode);
+
+    /* Barcode / name / stock read from foundProduct. */
+    setFoundProduct({
+      productId: stock.productId,
+      barcode: stock.barcode,
+      shortName: stock.shortName,
+      fullName: stock.fullName,
+      stockQty: stock.quantity,
+      group: stock.productGroup ?? "",
+      type: stock.productType ?? "",
+      category: stock.productCategory ?? "",
+      style: stock.productStyle ?? "",
+      brand: stock.productBrand ?? "",
+      size: stock.productSize ?? "",
+      color: stock.productColor ?? "",
+      price: stock.salesPrice,
+    });
+
+    setIsProductModalOpen(false);
+
+    showToast(
+      `${stock.fullName || stock.shortName} selected — set the qty and press Add`,
+      "success"
+    );
   };
 
 
@@ -800,6 +545,117 @@ function FactoryReturn() {
       total + item.returnQty,
     0
   );
+
+
+  // ====================================================
+  // CHALLAN — branch details, items & number
+  // ====================================================
+
+  const sourceBranch = branches.find(
+    (branch) => branch.branchId === myBranchId
+  );
+
+  const branchName = sourceBranch?.branchName ?? "";
+  const vatRegNo = sourceBranch?.vatRegNo ?? "";
+
+  const isoDate = (date: Date): string =>
+    [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0"),
+    ].join("-");
+
+  const buildChallanItems = (
+    sourceItems: ReturnItem[]
+  ): ChallanItem[] =>
+    sourceItems.map((item) => ({
+      barcode: item.barcode,
+      group: item.group ?? "",
+      type: item.type ?? "",
+      category: item.category ?? "",
+      style: item.style ?? "",
+      brand: item.brand ?? "",
+      size: item.size ?? "",
+      color: item.color ?? "",
+      price: item.price ?? 0,
+      qty: item.returnQty,
+    }));
+
+  const buildChallanData = (
+    challanNo: string,
+    sourceItems: ReturnItem[]
+  ): ChallanData => ({
+    challanNo,
+    challanDate: isoDate(new Date()),
+    branchName,
+    vatRegNo,
+    items: buildChallanItems(sourceItems),
+    preparedBy: user?.displayName || user?.username || "",
+    title: "FACTORY RETURN CHALLAN",
+  });
+
+  /* Challan number from the save response. The backend generates the
+     reference number, so when the response carries none the newest
+     factory return of this branch is read back from the list. */
+  const resolveChallanNo = async (
+    saved: unknown,
+    draft = false
+  ): Promise<string> => {
+    const now = new Date();
+
+    const fallback = `FR-${isoDate(now).replace(/-/g, "")}${
+      draft ? "-DRAFT" : ""
+    }`;
+
+    /* A preview needs no real number — skip the lookup entirely. */
+    if (draft) {
+      return fallback;
+    }
+
+    if (saved && typeof saved === "object") {
+      const row = saved as Record<string, unknown>;
+
+      for (const key of ["referenceNumber", "challanNo", "recordNo", "code"]) {
+        const value = row[key];
+
+        if (typeof value === "string" && value.trim()) {
+          return value.trim();
+        }
+      }
+    }
+
+    try {
+      const list = await getFactoryReturns();
+
+      const latest = list.data
+        .filter(
+          (row) =>
+            row.outToBranchId === 1 &&
+            row.outFromBranchId === myBranchId
+        )
+        .sort(
+          (a, b) =>
+            new Date(b.outDate).getTime() -
+            new Date(a.outDate).getTime()
+        )[0];
+
+      if (latest?.referenceNumber?.trim()) {
+        return latest.referenceNumber.trim();
+      }
+    } catch (error) {
+      console.error(
+        "Could not read the saved factory return number:",
+        error
+      );
+    }
+
+    return fallback;
+  };
+
+  const closeChallan = useCallback(() => {
+    setChallanData(null);
+    setChallanAutoPrint(false);
+  }, []);
 
 
   // ====================================================
@@ -867,6 +723,12 @@ function FactoryReturn() {
         "success"
       );
 
+      /* Print the challan for the saved return, then clear the form. */
+      const challanNo = await resolveChallanNo(res as unknown);
+
+      setChallanData(buildChallanData(challanNo, items));
+      setChallanAutoPrint(true);
+
       /* Clear the form after a successful save */
       setItems([]);
       setBarcodeInput("");
@@ -909,7 +771,19 @@ function FactoryReturn() {
       return;
     }
 
-    setIsModalOpen(true);
+    if (!returnFor) {
+      showToast(
+        "Select a return for first",
+        "error"
+      );
+      return;
+    }
+
+    /* Preview only — the number is issued once the return is saved. */
+    void resolveChallanNo(null, true).then((challanNo) => {
+      setChallanData(buildChallanData(challanNo, items));
+      setChallanAutoPrint(false);
+    });
   };
 
 
@@ -1075,10 +949,10 @@ function FactoryReturn() {
                 Select return for
               </option>
 
-              <option value="Warehouse">
+            <option value="WAREHOUSE">
                 Warehouse
               </option>
-              <option value="Pricing">
+              <option value="PRICING">
                 Pricing
               </option>           
             </select>
@@ -1183,7 +1057,7 @@ function FactoryReturn() {
 
             <button
               type="button"
-              onClick={handleSearch}
+              onClick={() => void openProductPicker()}
               className="
                 inline-flex
                 h-8
@@ -1754,15 +1628,25 @@ function FactoryReturn() {
       {/* VIEW CHALLAN MODAL */}
       {/* ================================================= */}
 
-      <ViewChallanModal
-        open={isModalOpen}
-        challanNo="FR-2026-0001"
-        returnFor={returnFor}
-        items={items}
+      <StockProductPickerModal
+        open={isProductModalOpen}
+        products={stockList}
+        loading={stockListLoading}
+        initialQuery={barcodeInput}
+        onPick={handlePickProduct}
         onClose={() =>
-          setIsModalOpen(false)
+          setIsProductModalOpen(false)
         }
       />
+
+
+      {challanData && (
+        <StockTransferChallan
+          data={challanData}
+          autoPrint={challanAutoPrint}
+          onClose={closeChallan}
+        />
+      )}
 
 
       {/* ================================================= */}

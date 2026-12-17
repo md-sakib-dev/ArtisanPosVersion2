@@ -192,3 +192,117 @@ export const receiveChalan = async (
 
   return response.data;
 };
+
+/* ================================================================
+   PRODUCT RECEIVE REPORT
+================================================================ */
+
+/** One row of GET /api/reports/product-receive. */
+export interface ProductReceiveReportRow {
+  transferTime: string;
+  transferTo: string;
+  stockTransferNo: string;
+  barcode: string;
+  productName: string;
+  price: number;
+  transferQty: number;
+  group: string;
+  type: string;
+  category: string;
+  style: string;
+  brand: string;
+  size: string;
+  color: string;
+  remarks: string;
+}
+
+export interface ProductReceiveReportParams {
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  pageNumber?: number;
+  pageSize?: number;
+}
+
+export interface ProductReceiveReportResponse {
+  success: boolean;
+  message: string;
+  data: ProductReceiveReportRow[];
+  totalCount: number;
+}
+
+interface RawProductReceiveReportResponse {
+  success?: boolean;
+  message?: string;
+  data?:
+    | Record<string, unknown>[]
+    | {
+        items?: Record<string, unknown>[];
+        totalCount?: number;
+      }
+    | null;
+}
+
+const mapProductReceiveReportRow = (
+  row: Record<string, unknown>
+): ProductReceiveReportRow => {
+  const text = (value: unknown): string =>
+    typeof value === "string" ? value : value == null ? "" : String(value);
+
+  return {
+    transferTime: text(row.transferTime),
+    transferTo: text(row.transferTo),
+    stockTransferNo: text(row.stockTransferNo),
+    barcode: text(row.barcode),
+    productName: text(row.productName),
+    price: Number(row.price ?? 0),
+    transferQty: Number(row.transferQty ?? 0),
+    group: text(row.group),
+    type: text(row.type),
+    category: text(row.category),
+    style: text(row.style),
+    brand: text(row.brand),
+    size: text(row.size),
+    color: text(row.color),
+    remarks: text(row.remarks),
+  };
+};
+
+/**
+ * GET /api/reports/product-receive?startDate=&endDate=
+ *
+ * Product receipts between the two dates, one row per received
+ * product. The list is paged server-side, so a wide page is requested
+ * to show the whole range in one grid.
+ */
+export const getProductReceiveReport = async (
+  params: ProductReceiveReportParams
+): Promise<ProductReceiveReportResponse> => {
+  const response = await api.get<RawProductReceiveReportResponse>(
+    "reports/product-receive",
+    {
+      params: {
+        startDate: params.startDate,
+        endDate: params.endDate,
+      },
+    }
+  );
+
+  const body = response.data;
+  const raw = body?.data;
+
+  const rows: Record<string, unknown>[] = Array.isArray(raw)
+    ? raw
+    : Array.isArray(raw?.items)
+      ? raw.items
+      : [];
+
+  return {
+    success: body?.success ?? true,
+    message: body?.message ?? "",
+    data: rows.map(mapProductReceiveReportRow),
+    totalCount:
+      raw && !Array.isArray(raw)
+        ? Number(raw.totalCount ?? rows.length)
+        : rows.length,
+  };
+};

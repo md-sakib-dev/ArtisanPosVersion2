@@ -43,7 +43,7 @@ const mapBrand = (row: Record<string, unknown>): ProductBrand => ({
 export const getProductBrandReport = async (): Promise<
   ProductBrandReportResponse
 > => {
-  const response = await api.get<RawResponse>("ProductBrandReports");
+  const response = await api.get<RawResponse>("reports/product-brand");
   const body = response.data;
 
   let rows: Record<string, unknown>[] = [];

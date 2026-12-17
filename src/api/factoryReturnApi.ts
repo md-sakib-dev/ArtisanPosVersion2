@@ -102,3 +102,103 @@ export const saveFactoryReturn = async (
   );
   return response.data;
 };
+
+/* ------------------------------------------------------------------ */
+/* Factory Return Report                                               */
+/* ------------------------------------------------------------------ */
+
+/** One row of GET /api/reports/factory-return. */
+export interface FactoryReturnReportRow {
+  returnFor: string;
+  factoryReturnNo: string;
+  returnQuantity: number;
+  productName: string;
+  barcode: string;
+  productDescription: string;
+  group: string;
+  type: string;
+  style: string;
+  category: string;
+  brand: string;
+  size: string;
+  color: string;
+  remarks: string;
+  returnDate: string;
+}
+
+export interface FactoryReturnReportResponse {
+  success: boolean;
+  message: string;
+  data: FactoryReturnReportRow[];
+  totalCount: number;
+}
+
+interface RawFactoryReturnReportResponse {
+  success?: boolean;
+  message?: string;
+  data?:
+    | Record<string, unknown>[]
+    | {
+        items?: Record<string, unknown>[];
+        totalCount?: number;
+      }
+    | null;
+}
+
+const mapFactoryReturnReportRow = (
+  row: Record<string, unknown>
+): FactoryReturnReportRow => {
+  const text = (value: unknown): string =>
+    typeof value === "string" ? value : value == null ? "" : String(value);
+
+  return {
+    returnFor: text(row.returnFor),
+    factoryReturnNo: text(row.factoryReturnNo),
+    returnQuantity: Number(row.returnQuantity ?? 0),
+    productName: text(row.productName),
+    barcode: text(row.barcode),
+    productDescription: text(row.productDescription),
+    group: text(row.group),
+    type: text(row.type),
+    style: text(row.style),
+    category: text(row.category),
+    brand: text(row.brand),
+    size: text(row.size),
+    color: text(row.color),
+    remarks: text(row.remarks),
+    returnDate: text(row.returnDate),
+  };
+};
+
+/**
+ * GET /api/reports/factory-return
+ *
+ * Factory returns, one row per returned product. Not date filtered;
+ * the list is paged server-side, so a wide page is requested to show
+ * the whole report in one grid.
+ */
+export const getFactoryReturnReport =
+  async (): Promise<FactoryReturnReportResponse> => {
+    const response = await api.get<RawFactoryReturnReportResponse>(
+      "reports/factory-return"
+    );
+
+    const body = response.data;
+    const raw = body?.data;
+
+    const rows: Record<string, unknown>[] = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw?.items)
+        ? raw.items
+        : [];
+
+    return {
+      success: body?.success ?? true,
+      message: body?.message ?? "",
+      data: rows.map(mapFactoryReturnReportRow),
+      totalCount:
+        raw && !Array.isArray(raw)
+          ? Number(raw.totalCount ?? rows.length)
+          : rows.length,
+    };
+  };

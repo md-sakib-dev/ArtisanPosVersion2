@@ -1,40 +1,70 @@
-import {useMemo} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {
   AllCommunityModule,
   themeBalham,
   type ColDef,
 } from "ag-grid-community";
 import { AgGridProvider, AgGridReact } from "ag-grid-react";
-import products from "../../data/products.json";
-import type { MasterProduct } from "../../types/product";
+import { Loader2 } from "lucide-react";
+import {
+  getProductListReport,
+  type ProductListReportRow,
+} from "../../api/productApi";
 import ExportButton from "../../components/ExportButton";
 import { useExcelExport } from "../../hooks/useExcelExport";
-
-// Map JSON data to MasterProduct interface
-const mappedProducts: MasterProduct[] = (products as any[]).map((p, i) => ({
-  id: i + 1,
-  prodName: p.productName ?? p.prodName ?? "",
-  barcode: p.barcode ?? "",
-  group: p.group ?? "",
-  type: p.type ?? "",
-  category: p.category ?? null,
-  style: p.style ?? null,
-  brandName: p.brandName ?? "",
-  size: p.size ?? "",
-  color: p.color ?? null,
-  unitPrice: p.price ?? p.unitPrice ?? 0,
-  disc: p.disc ?? 0,
-  vat: p.vat ?? 0,
-  productDescription: p.productDescription ?? "",
-}));
 
 const ProductReport = () => {
   const { exportToExcel, isExporting } = useExcelExport();
 
-  const columnDefs = useMemo<ColDef<MasterProduct>[]>(
+  const [rows, setRows] = useState<ProductListReportRow[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [loadKey, setLoadKey] = useState(0);
+
+  // GET /api/reports/product-list
+  useEffect(() => {
+    if (loadKey === 0) return;
+
+    let cancelled = false;
+
+    const load = async () => {
+      setIsLoading(true);
+
+      try {
+        const response = await getProductListReport();
+
+        if (cancelled) return;
+
+        setRows(response.data);
+        setError(
+          response.success
+            ? ""
+            : response.message || "Failed to load the product list",
+        );
+      } catch (err) {
+        console.error("Product list report error:", err);
+        if (cancelled) return;
+
+        setRows([]);
+        setError(
+          err instanceof Error ? err.message : "Failed to load the product list",
+        );
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadKey]);
+
+  const columnDefs = useMemo<ColDef<ProductListReportRow>[]>(
     () => [
       {
-        field: "prodName",
+        field: "shortName",
         headerName: "Product Name",
         minWidth: 180,
         flex: 1.5,
@@ -49,56 +79,73 @@ const ProductReport = () => {
         floatingFilter: true,
       },
       {
-        field: "group",
+        field: "productGroup",
         headerName: "Group",
         minWidth: 100,
         filter: "agTextColumnFilter",
         floatingFilter: true,
       },
       {
-        field: "type",
+        field: "productType",
         headerName: "Type",
         minWidth: 130,
         filter: "agTextColumnFilter",
         floatingFilter: true,
       },
       {
-        field: "category",
+        field: "productCategory",
         headerName: "Category",
         minWidth: 110,
         filter: "agTextColumnFilter",
         floatingFilter: true,
       },
       {
-        field: "style",
+        field: "productStyle",
         headerName: "Style",
         minWidth: 130,
         filter: "agTextColumnFilter",
         floatingFilter: true,
       },
       {
-        field: "brandName",
+        field: "productBrand",
         headerName: "Brand Name",
         minWidth: 120,
         filter: "agTextColumnFilter",
         floatingFilter: true,
       },
       {
-        field: "size",
+        field: "productSize",
         headerName: "Size",
         minWidth: 100,
         filter: "agTextColumnFilter",
         floatingFilter: true,
       },
       {
-        field: "color",
+        field: "productColor",
         headerName: "Color",
         minWidth: 100,
         filter: "agTextColumnFilter",
         floatingFilter: true,
       },
       {
-        field: "unitPrice",
+        field: "productSeason",
+        headerName: "Season",
+        minWidth: 100,
+        filter: "agTextColumnFilter",
+        floatingFilter: true,
+      },
+      {
+        field: "quantity",
+        headerName: "Qty",
+        minWidth: 90,
+        filter: "agNumberColumnFilter",
+        floatingFilter: true,
+        type: "numericColumn",
+        valueFormatter: (params) =>
+          params.value != null ? Number(params.value).toLocaleString() : "",
+      },
+      {
+        field: "salesPrice",
         headerName: "Price",
         minWidth: 100,
         filter: "agNumberColumnFilter",
@@ -110,7 +157,7 @@ const ProductReport = () => {
             : "",
       },
       {
-        field: "vat",
+        field: "vatPercent",
         headerName: "Vat%",
         minWidth: 90,
         filter: "agNumberColumnFilter",
@@ -120,7 +167,7 @@ const ProductReport = () => {
           params.value != null ? `${params.value}` : "",
       },
       {
-        field: "productDescription",
+        field: "fullName",
         headerName: "Product Description",
         minWidth: 350,
         flex: 2,
@@ -133,7 +180,7 @@ const ProductReport = () => {
     []
   );
 
-  const defaultColDef = useMemo<ColDef<MasterProduct>>(
+  const defaultColDef = useMemo<ColDef<ProductListReportRow>>(
     () => ({
       sortable: true,
       resizable: true,
@@ -167,64 +214,93 @@ const ProductReport = () => {
             </h2>
 
             <p className="text-sm text-gray-500">
-              {products.length} products
+              {isLoading ? "Loading products..." : `${rows.length} products`}
             </p>
+
+            {error && <p className="mt-1 text-sm text-[#B84A4A]">{error}</p>}
           </div>
 
-          <ExportButton
-            onClick={() =>
-              exportToExcel({
-                sheetName: "Products",
-                fileName: `Product-Report-${new Date().toISOString().slice(0, 10)}`,
-                headers: [
-                  "Product Name",
-                  "Barcode",
-                  "Group",
-                  "Type",
-                  "Category",
-                  "Style",
-                  "Brand Name",
-                  "Size",
-                  "Color",
-                  "Price",
-                  "Vat%",
-                  "Product Description",
-                ],
-                rows: mappedProducts.map((p) => [
-                  p.prodName,
-                  p.barcode,
-                  p.group,
-                  p.type,
-                  p.category,
-                  p.style,
-                  p.brandName,
-                  p.size,
-                  p.color,
-                  p.unitPrice,
-                  p.vat,
-                  p.productDescription,
-                ]),
-              })
-            }
-            loading={isExporting}
-          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLoadKey((key) => key + 1)}
+              disabled={isLoading}
+              className="h-9 rounded-md bg-[#10673E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0D5A34] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isLoading ? "Loading..." : "Load"}
+            </button>
+
+            {!isLoading && rows.length > 0 && (
+              <ExportButton
+              onClick={() =>
+                exportToExcel({
+                  sheetName: "Products",
+                  fileName: `Product-Report-${new Date().toISOString().slice(0, 10)}`,
+                  headers: [
+                    "Product Name",
+                    "Barcode",
+                    "Group",
+                    "Type",
+                    "Category",
+                    "Style",
+                    "Brand Name",
+                    "Size",
+                    "Color",
+                    "Season",
+                    "Qty",
+                    "Price",
+                    "Vat%",
+                    "Product Description",
+                  ],
+                  rows: rows.map((p) => [
+                    p.shortName,
+                    p.barcode,
+                    p.productGroup,
+                    p.productType,
+                    p.productCategory,
+                    p.productStyle,
+                    p.productBrand,
+                    p.productSize,
+                    p.productColor,
+                    p.productSeason,
+                    p.quantity,
+                    p.salesPrice,
+                    p.vatPercent,
+                    p.fullName,
+                  ]),
+                })
+              }
+                loading={isExporting}
+              />
+            )}
+          </div>
         </div>
 
         {/* AG Grid */}
         <div className="min-h-0 flex-1">
-          <AgGridProvider modules={[AllCommunityModule]}>
-            <AgGridReact<MasterProduct>
-              className="product-report-grid"
-              theme={themeBalham}
-              rowData={mappedProducts}
-              columnDefs={columnDefs}
-              defaultColDef={defaultColDef}
-              animateRows={true}
-              pagination={true}
-              paginationPageSize={20}
-              paginationPageSizeSelector={[10, 20, 50, 100]}
-            />
-          </AgGridProvider>
+          {isLoading ? (
+            <div className="flex h-full flex-col items-center justify-center text-[#94A3B8]">
+              <Loader2 size={28} className="animate-spin text-[#10673E]/60" />
+
+              <p className="mt-3 text-[13px] font-medium">
+                Loading products...
+              </p>
+            </div>
+          ) : (
+            <AgGridProvider modules={[AllCommunityModule]}>
+              <AgGridReact<ProductListReportRow>
+                className="product-report-grid"
+                theme={themeBalham}
+                rowData={rows}
+                columnDefs={columnDefs}
+                defaultColDef={defaultColDef}
+                animateRows={true}
+                pagination={true}
+                paginationPageSize={20}
+                paginationPageSizeSelector={[10, 20, 50, 100]}
+              />
+            </AgGridProvider>
+          )}
         </div>
 
       </div>

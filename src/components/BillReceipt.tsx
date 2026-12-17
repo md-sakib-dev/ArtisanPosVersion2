@@ -16,6 +16,8 @@ interface BillReceiptProps {
   autoPrint?: boolean;
   /** Also print a second, identical bill with every amount left blank. */
   giftCopy?: boolean;
+  /** Print only the gift sheet (amounts left blank), with no normal bill. */
+  giftOnly?: boolean;
   /** Called after the print dialog closes so the caller can unmount. */
   onClose?: () => void;
   /* Refund credit slip: printed as a second page of the same print job. */
@@ -167,20 +169,12 @@ function SummaryRow({
 }
 
 // ======================================================
-// BILL RECEIPT
+// PRINT LIFECYCLE
 // ======================================================
 
-export default function BillReceipt({
-  saleData,
-  items,
-  cashierName,
-  storeInfo,
-  autoPrint = false,
-  giftCopy = false,
-  onClose,
-  creditSlip = null,
-}: BillReceiptProps) {
-  /* Auto-print once the sheet has painted. */
+/* Fire window.print() once the sheet has painted, and call onClose when the
+   dialog closes (or after a safety timeout). */
+function usePrintLifecycle(autoPrint: boolean, onClose?: () => void) {
   useEffect(() => {
     if (!autoPrint) return;
 
@@ -188,7 +182,6 @@ export default function BillReceipt({
     return () => window.clearTimeout(timeoutId);
   }, [autoPrint]);
 
-  /* Unmount once the print dialog closes (the sheet is invisible anyway). */
   useEffect(() => {
     const handleAfterPrint = () => onClose?.();
 
@@ -202,6 +195,25 @@ export default function BillReceipt({
       window.clearTimeout(fallbackId);
     };
   }, [onClose]);
+}
+
+// ======================================================
+// BILL RECEIPT
+// ======================================================
+
+export default function BillReceipt({
+  saleData,
+  items,
+  cashierName,
+  storeInfo,
+  autoPrint = false,
+  giftCopy = false,
+  giftOnly = false,
+  onClose,
+  creditSlip = null,
+}: BillReceiptProps) {
+  /* Auto-print once painted; unmount once the print dialog closes. */
+  usePrintLifecycle(autoPrint, onClose);
 
   /* Use the invoice number as the print job / PDF file name. */
   useEffect(() => {
@@ -320,6 +332,11 @@ export default function BillReceipt({
         {/* 3. PAYMENT & CALCULATION SUMMARY               */}
         {/* ============================================= */}
 
+        {/* The gift sheet carries product information only — no payment or
+            transaction summary. */}
+
+        {!hideAmounts && (
+          <>
         <div className="bill-hr my-2 border-t border-black" />
 
         <section className="ml-auto w-full max-w-[240px] text-[11px]">
@@ -415,6 +432,8 @@ export default function BillReceipt({
             <span className="font-semibold">{saleData.paymentMode}</span>
           </div>
         </section>
+          </>
+        )}
 
         {/* ============================================= */}
         {/* 4. POLICY, FOOTER & BRANDING                   */}
@@ -447,9 +466,12 @@ export default function BillReceipt({
 
   const bill = (
     <div id="bill-print-root">
-      {buildSheet(false)}
+      {/* Either the normal bill, or the gift sheet on its own. */}
+      {!giftOnly && buildSheet(false)}
 
-      {giftCopy && (
+      {giftOnly && buildSheet(true)}
+
+      {giftCopy && !giftOnly && (
         <>
           <div className="bill-page-break" />
           {buildSheet(true)}
@@ -458,7 +480,9 @@ export default function BillReceipt({
 
       {/* A slip refund gets the refund receipt on its own page of the same
           print job, so both always come out together. */}
-      {creditSlip && !giftCopy && <div className="bill-page-break" />}
+      {creditSlip && !giftCopy && !giftOnly && (
+        <div className="bill-page-break" />
+      )}
       {creditSlip && (
         <CreditSlipSheet slip={creditSlip} storeInfo={storeInfo} />
       )}
@@ -468,4 +492,34 @@ export default function BillReceipt({
   );
 
   return createPortal(bill, document.body);
+}
+
+// ======================================================
+// CREDIT SLIP ONLY
+// ======================================================
+
+/* A print job that carries only the refund credit slip — used by the Sale
+   screen's "Ref Slip" button, which reprints a slip with no bill. */
+export function CreditSlipPrintReceipt({
+  slip,
+  storeInfo,
+  autoPrint = false,
+  onClose,
+}: {
+  slip: CreditSlipData;
+  storeInfo: BillStoreInfo;
+  autoPrint?: boolean;
+  onClose?: () => void;
+}) {
+  usePrintLifecycle(autoPrint, onClose);
+
+  const sheet = (
+    <div id="bill-print-root">
+      <CreditSlipSheet slip={slip} storeInfo={storeInfo} />
+
+      <style>{PRINT_STYLES}</style>
+    </div>
+  );
+
+  return createPortal(sheet, document.body);
 }

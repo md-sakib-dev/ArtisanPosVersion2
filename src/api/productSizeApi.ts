@@ -44,7 +44,7 @@ const mapSize = (row: Record<string, unknown>): ProductSize => ({
 export const getProductSizeReport = async (): Promise<
   ProductSizeReportResponse
 > => {
-  const response = await api.get<RawResponse>("ProductSizeReports");
+  const response = await api.get<RawResponse>("reports/product-size");
   const body = response.data;
 
   let rows: Record<string, unknown>[] = [];

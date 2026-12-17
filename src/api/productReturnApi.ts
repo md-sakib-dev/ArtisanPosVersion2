@@ -398,6 +398,8 @@ export interface ProductReturnMaster {
   returnId: number;
   requestType: string;
   returnRequestNo: string;
+  /** Redeem reference the return was raised against, when it has one. */
+  redeemReferenceNo?: string;
   customerContactNumber: string;
   productPrice: number;
   discountAmount: number;
@@ -589,6 +591,8 @@ export interface ApprovedProductReturn {
   returnId: number;
   requestType: string;
   returnRequestNo: string;
+  /** Redeem reference the return was raised against, when it has one. */
+  redeemReferenceNo?: string;
   customerContactNumber: string;
   productPrice: number;
   discountAmount: number;
@@ -641,6 +645,38 @@ export const getProductReturnDetails = async (
   }
 
   throw new Error("Invalid response structure for return details");
+};
+
+/* ------------------------------------------------------------------ */
+/* PATCH /api/ProductReturns/{returnId}/refund — pay out the refund     */
+/* ------------------------------------------------------------------ */
+
+/** Refund details captured on the Sales Refund page. */
+export interface RefundProductReturnPayload {
+  /** "Cash" or "Credit slip". */
+  refundType: string;
+  /** Only sent for a credit slip refund. */
+  creditSlipNo?: string;
+  /** Amount handed back to the customer. */
+  refundAmount: number;
+}
+
+/** PATCH /api/ProductReturns/{returnId}/refund — refund an approved return. */
+export const refundProductReturn = async (
+  returnId: number,
+  payload: RefundProductReturnPayload
+): Promise<ActionResponse> => {
+  const response = await api.patch<ActionResponse>(
+    `ProductReturns/${returnId}/refund`,
+    payload
+  );
+
+  const body = response.data;
+
+  return {
+    success: body?.success ?? true,
+    message: body?.message ?? "Refund processed successfully.",
+  };
 };
 
 /** 3. Update authorization status (1 for Approve, 2 for Discard) */

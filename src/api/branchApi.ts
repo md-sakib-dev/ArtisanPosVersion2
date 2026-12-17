@@ -90,6 +90,79 @@ export const updateBranch = async (
 };
 
 /* ------------------------------------------------------------------ */
+/* GET /api/reports/branch-list — Branch List report                    */
+/* ------------------------------------------------------------------ */
+
+/** One row of GET /api/reports/branch-list. */
+export interface BranchListReportRow {
+  branchId: number;
+  branchName: string;
+  branchAddress: string;
+  branchContact: string;
+  vatRegNo: string;
+  branchStatus: string;
+}
+
+export interface BranchListReportResponse {
+  success: boolean;
+  message: string;
+  data: BranchListReportRow[];
+}
+
+const reportText = (value: unknown): string =>
+  value === null || value === undefined ? "" : String(value);
+
+/** Map one raw row to the report read model (tolerant of field drift). */
+const mapBranchListRow = (
+  row: Record<string, unknown>
+): BranchListReportRow => {
+  const status = row.branchStatus ?? row.currentStatus ?? row.status;
+
+  return {
+    branchId: Number(row.branchId ?? row.id ?? 0),
+    branchName: reportText(row.branchName ?? row.name),
+    branchAddress: reportText(row.branchAddress ?? row.address),
+    branchContact: reportText(row.branchContact ?? row.contact),
+    vatRegNo: reportText(row.vatRegNo ?? row.vatNumber),
+    branchStatus:
+      typeof status === "number"
+        ? status === 1
+          ? "Active"
+          : "Inactive"
+        : reportText(status),
+  };
+};
+
+/** GET /api/reports/branch-list — every branch for the branch report. */
+export const getBranchListReport = async (): Promise<BranchListReportResponse> => {
+  const response = await api.get<{
+    success?: boolean;
+    message?: string;
+    data?:
+      | Record<string, unknown>[]
+      | { items?: Record<string, unknown>[] }
+      | null;
+  }>("reports/branch-list");
+
+  const body = response.data;
+
+  let rows: Record<string, unknown>[] = [];
+
+  const raw = body?.data;
+  if (Array.isArray(raw)) {
+    rows = raw;
+  } else if (raw && typeof raw === "object" && Array.isArray(raw.items)) {
+    rows = raw.items;
+  }
+
+  return {
+    success: body?.success ?? true,
+    message: body?.message ?? "",
+    data: rows.map(mapBranchListRow),
+  };
+};
+
+/* ------------------------------------------------------------------ */
 /* Dropdown: branches                                                    */
 /* ------------------------------------------------------------------ */
 

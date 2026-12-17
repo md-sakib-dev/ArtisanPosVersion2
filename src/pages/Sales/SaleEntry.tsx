@@ -39,10 +39,13 @@ import VoucherPaymentModal from "../../components/VoucherPaymentModal";
 import CustomerInfoModal from "../../components/CustomerInfoModal";
 import ExchangeModal from "../../components/ExchangeModal";
 import ResumeInvoiceModal from "../../components/ResumeInvoiceModal";
-import BillReceipt from "../../components/BillReceipt";
+import BillReceipt, {
+  CreditSlipPrintReceipt,
+} from "../../components/BillReceipt";
 import type { CreditSlipData } from "../../components/CreditSlipSheet";
 import {
   DEFAULT_STORE_INFO,
+  formatCreditSlipDate,
   formatReceiptDate,
   type BillItem,
   type BillSaleData,
@@ -68,6 +71,8 @@ import {
   type PausedInvoiceDetailDto,
   type PausedInvoiceListItemDto,
   type TempSalesItemDto,
+  getReprintInvoice,
+  getReprintSlip,
 } from "../../api/regularSaleApi";
 import {
   extractDiscountList,
@@ -397,6 +402,16 @@ const buildFallbackInvoiceNo = (
   return `${branchId}${String(counterId).padStart(2, "0")}${stamp}`;
 };
 
+/* Channel names used when a reprint response carries no channelName. */
+const REPRINT_CHANNEL_NAMES: Record<number, string> = {
+  1: "Cash",
+  2: "MFS",
+  3: "Card",
+  4: "Card",
+  5: "Voucher",
+  6: "Slip",
+};
+
 /* Cash is held as typed text so the field is never rewritten mid-entry.
    Only digits and a single decimal point are accepted. */
 const sanitizeCashInput = (value: string): string => {
@@ -524,6 +539,7 @@ const mergeTempSaleRows = (rows: TempSalesItemDto[]): CartProduct[] => {
       unitPrice: row.salesPrice,
       disc: Number(row.discountPercent) || 0,
       vat: row.vatPercent,
+      vatCategoryId: row.vatCategoryId ?? 0,
       productDescription: "",
       qty: Number(row.qty) || 0,
       spCode: "",
@@ -585,6 +601,10 @@ function SaleEntry() {
   const [excVatAmount, setExcVatAmount] = useState<number>(0);
   /* Return request number of the credited exchange — sent with the sale. */
   const [exchangeReturnRequestNo, setExchangeReturnRequestNo] =
+    useState<string>("");
+  /* Redeem reference number the exchanged return came from — sent with the
+     sale, blank when the exchange carries none. */
+  const [exchangeRedeemReferenceNo, setExchangeRedeemReferenceNo] =
     useState<string>("");
   const [isExchangeOpen, setIsExchangeOpen] = useState(false);
   /* Bumped when the till is cleared so the Exchange modal drops the return it
@@ -649,6 +669,11 @@ function SaleEntry() {
 
   const [isSaving, setIsSaving] = useState(false);
   const [isPausing, setIsPausing] = useState(false);
+  const [isReprinting, setIsReprinting] = useState(false);
+
+  /* Ref Slip reprint: the slip pulled from the API, printed on its own. */
+  const [isPrintingSlip, setIsPrintingSlip] = useState(false);
+  const [slipPrint, setSlipPrint] = useState<CreditSlipData | null>(null);
 
   /* Set when the temp-sale sync of a scanned line failed. */
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
@@ -685,6 +710,10 @@ const [warning, setWarning] = useState<{
     sale: BillSaleData;
     items: BillItem[];
     giftCopy: boolean;
+    /* Print only the gift sheet, no normal bill (Gift Bill reprint). */
+    giftOnly?: boolean;
+    /* A reprint prints who created the invoice, not the till's user. */
+    cashierName?: string;
   } | null>(null);
 
   /* CS No — reference number used when the change is paid by slip. */
@@ -1167,12 +1196,17 @@ const handleAddProduct = async () => {
       ? round2((invoiceDiscountAmount / productTotal) * 100)
       : invoiceDiscount;
 
-  const totalVat = products.reduce((total, product) => {
+  /* VAT on the lines, after any line discount. */
+  const lineVat = products.reduce((total, product) => {
     const discountedPrice =
       product.unitPrice - (product.unitPrice * product.disc) / 100;
 
     return total + (discountedPrice * product.qty * product.vat) / 100;
   }, 0);
+
+  /* An invoice discount also cuts the VAT: the VAT of this invoice goes down
+     by the same percentage as the invoice discount. */
+  const totalVat = round2(lineVat * (1 - invoiceDiscountPercent / 100));
 
   /* The exchanged return's VAT comes off the sale's VAT. A return that
      carries more VAT than the sale charges floors the VAT at 0 — it is
@@ -1188,6 +1222,11 @@ const handleAddProduct = async () => {
      and that excess surfaces as Change owed back to the customer. */
   const netPayable =
     netPayableBeforeVat + netTotalVat - Number(excAmount) - Number(adjustment);
+
+  /* Refund Type only applies to an exchange: it is how the change owed for
+     the credited return is paid back. No exchange, no refund type. */
+  const hasExchangeReturn =
+    Number(excAmount) > 0 || exchangeReturnRequestNo.trim() !== "";
 
   const totalQty = products.reduce((total, product) => total + product.qty, 0);
 
@@ -1259,6 +1298,7 @@ const handleAddProduct = async () => {
     returnAmount: number,
     vatAmount: number,
     returnRequestNo: string,
+    redeemReferenceNo: string,
   ) => {
     const credit = Math.max(0, Number(returnAmount) || 0);
     const vatCredit = Math.max(0, Number(vatAmount) || 0);
@@ -1266,6 +1306,7 @@ const handleAddProduct = async () => {
     setExcAmount(r2Value(credit));
     setExcVatAmount(r2Value(vatCredit));
     setExchangeReturnRequestNo(String(returnRequestNo ?? "").trim());
+    setExchangeRedeemReferenceNo(String(redeemReferenceNo ?? "").trim());
     setIsExchangeOpen(false);
   };
 
@@ -1275,6 +1316,7 @@ const handleAddProduct = async () => {
     setExcAmount(0);
     setExcVatAmount(0);
     setExchangeReturnRequestNo("");
+    setExchangeRedeemReferenceNo("");
   };
 
   /* Customer Info modal → the customer's discount percentage, applied to the
@@ -1296,9 +1338,15 @@ const handleAddProduct = async () => {
   const buildDetail = (product: CartProduct): RegularSaleDetailDto => {
     const lineTotal = product.qty * product.unitPrice;
     const unitDiscAmt = (product.unitPrice * product.disc) / 100;
-    const unitPriceAftrDiscount = product.unitPrice - unitDiscAmt;
+
+    /* An invoice discount also cuts each line: the after-discount price and
+       its VAT go down by the invoice discount percent. With no invoice
+       discount the factor is 1, so nothing changes. */
+    const invoiceFactor = 1 - invoiceDiscountPercent / 100;
+    const unitPriceAftrDiscount =
+      (product.unitPrice - unitDiscAmt) * invoiceFactor;
     const totalPriceAftrDiscount =
-      lineTotal - lineTotal * (product.disc / 100);
+      (lineTotal - lineTotal * (product.disc / 100)) * invoiceFactor;
 
     return {
       productId: product.id,
@@ -1313,7 +1361,9 @@ const handleAddProduct = async () => {
       unitVAT: r2((product.unitPrice * product.vat) / 100),
       unitVATAftrDiscount: r2((unitPriceAftrDiscount * product.vat) / 100),
       vatPercent: product.vat,
-      vatCategoryId: 0,
+      /* VAT category comes from the barcode lookup — carried through to the
+         sale detail, but never shown in the cart table. */
+      vatCategoryId: product.vatCategoryId ?? 0,
       /* This screen prices products VAT-exclusive — VAT is added on
          top of the discounted price, so these amounts are not
          VAT-inclusive. */
@@ -1330,7 +1380,8 @@ const handleAddProduct = async () => {
     );
 
     /* One payment row per entry that was actually used; each row carries
-       the channelId and the channel option chosen in its modal. */
+       the channelId, the channel option chosen in its modal, and the
+       reference fields. */
     const paymentRows: RegularSalePaymentDto[] = [];
 
     /* Rows that must be sent even with a 0 amount (the card-type row) are
@@ -1339,26 +1390,36 @@ const handleAddProduct = async () => {
       channelId: number,
       channelOptionId: number,
       paidAmt = 0,
-      refNo = "",
+      referenceNo = "",
+      referenceId = 0,
     ) => {
-      paymentRows.push({ channelId, channelOptionId, paidAmt: r2(paidAmt), refNo });
+      paymentRows.push({
+        channelId,
+        channelOptionId,
+        paidAmt: r2(paidAmt),
+        referenceNo,
+        referenceId,
+      });
     };
 
     /* Channel ids: Cash 1, MFS 2, Card 3, POS Machine 4, Voucher 5,
-       Slip 6. Wallet has no configured channel yet, so it is sent as 0. */
+       Slip 6. Wallet has no configured channel yet, so it is sent as 0.
+       referenceId is only filled for voucher and slip payments. */
     const addPayment = (
       channelId: number,
       paidAmt: number,
       channelOptionId = 1,
-      refNo = "",
+      referenceNo = "",
+      referenceId = 0,
     ) => {
       if (paidAmt > 0) {
-        paymentRows.push({
+        addPaymentRow(
           channelId,
           channelOptionId,
-          paidAmt: r2(paidAmt),
-          refNo,
-        });
+          paidAmt,
+          referenceNo,
+          referenceId,
+        );
       }
     };
 
@@ -1394,6 +1455,7 @@ const handleAddProduct = async () => {
         entry.amount,
         entry.channelOptionId,
         entry.refNo ?? "",
+        entry.requestId ?? 0,
       ),
     );
 
@@ -1402,6 +1464,8 @@ const handleAddProduct = async () => {
         PAYMENT_CHANNEL_IDS.voucher,
         entry.amount,
         entry.channelOptionId,
+        entry.refNo ?? "",
+        entry.requestId ?? 0,
       ),
     );
 
@@ -1426,12 +1490,15 @@ const handleAddProduct = async () => {
         totalPayableAmt: r2(netPayable),
         totalPaid: r2(totalReceived),
         changeAmt: r2(change),
-        changeType: refundType,
-        changeRefNo: refundType === "Slip" ? changeRefNo.trim() : "",
-        /* Only an exchange puts a return request number on the sale. */
-        ...(exchangeReturnRequestNo || Number(excAmount) > 0
-          ? { returnRequestNo: exchangeReturnRequestNo }
-          : {}),
+        changeType: hasExchangeReturn ? refundType : "",
+        changeRefNo:
+          hasExchangeReturn && refundType === "Slip"
+            ? changeRefNo.trim()
+            : "",
+        /* Both are always sent — the API rejects the POST when either is
+           missing, so a plain sale sends them as empty strings. */
+        returnRequestNo: hasExchangeReturn ? exchangeReturnRequestNo : "",
+        redeemReferenceNo: hasExchangeReturn ? exchangeRedeemReferenceNo : "",
       },
       details: products.map(buildDetail),
       payments: paymentRows,
@@ -1455,6 +1522,7 @@ const handleAddProduct = async () => {
     setExcAmount(0);
     setExcVatAmount(0);
     setExchangeReturnRequestNo("");
+    setExchangeRedeemReferenceNo("");
     setExchangeResetKey((key) => key + 1);
     setCashInput("");
     setCashReceived(0);
@@ -1494,8 +1562,9 @@ const handleAddProduct = async () => {
       return;
     }
 
-    /* A refund paid by slip is only traceable with its slip number. */
-    if (refundType === "Slip" && !changeRefNo.trim()) {
+    /* A refund paid by slip is only traceable with its slip number. There is
+       no refund without an exchange, so the check only applies with one. */
+    if (hasExchangeReturn && refundType === "Slip" && !changeRefNo.trim()) {
       setSaveNotice({
         type: "error",
         message: "CS No is required when the refund type is Slip.",
@@ -1532,8 +1601,8 @@ const handleAddProduct = async () => {
 
     /* Captured before resetSale() clears the till. */
     const changeAmount = change;
-    const changeType = refundType;
-    const changeRef = changeRefNo;
+    const changeType = hasExchangeReturn ? refundType : "Cash";
+    const changeRef = hasExchangeReturn ? changeRefNo : "";
     const printGiftCopy = isGiftBill;
     const customerName = customerInfo?.customerName ?? "";
     const customerPhone = phoneNumber.trim();
@@ -1638,6 +1707,209 @@ const handleAddProduct = async () => {
       setIsSaving(false);
     }
   };
+  // ====================================================
+  // REPRINT INVOICE (GET /api/RegularSales/reprint-invoice/{counterNo})
+  // ====================================================
+
+  /* Pulls the invoice saved for this counter and prints it through the same
+     sheet a fresh sale uses. The Gift Bill button asks for the gift format. */
+  const handleReprint = async (gift: boolean) => {
+    if (isReprinting) {
+      return;
+    }
+
+    if (!counterId) {
+      setSaveNotice({
+        type: "error",
+        message: "This session has no POS counter, so no invoice can be reprinted.",
+      });
+      return;
+    }
+
+    setIsReprinting(true);
+    setSaveNotice(null);
+
+    try {
+      const result = await getReprintInvoice(counterId);
+
+      if (!result.success || !result.data) {
+        setSaveNotice({
+          type: "error",
+          message:
+            result.message ||
+            "No invoice found on this counter to reprint.",
+        });
+        return;
+      }
+
+      const { master, details, payments } = result.data;
+
+      /* Money split per channel, so the summary matches the original bill. */
+      const sumByChannel = (channelId: number) =>
+        r2(
+          payments
+            .filter((payment) => payment.channelId === channelId)
+            .reduce((total, payment) => total + payment.paidAmt, 0),
+        );
+
+      const paymentNames = Array.from(
+        new Set(
+          payments
+            .filter((payment) => payment.paidAmt > 0)
+            .map(
+              (payment) =>
+                payment.channelName.trim() ||
+                REPRINT_CHANNEL_NAMES[payment.channelId] ||
+                "",
+            )
+            .filter((name) => name !== ""),
+        ),
+      );
+
+      const invoiceDate = master.invoiceDate
+        ? new Date(master.invoiceDate)
+        : null;
+
+      const sale: BillSaleData = {
+        invoiceNo: master.invoiceNo || "\u2014",
+        date:
+          invoiceDate && !Number.isNaN(invoiceDate.getTime())
+            ? formatReceiptDate(invoiceDate)
+            : "",
+        invoiceBy:
+          master.createdBy > 0
+            ? String(master.createdBy)
+            : user?.displayName || user?.username || "Cashier",
+        totalQty: master.totalQty,
+        totalProductPrice: r2(master.totalProdPrice),
+        discountPercent: r2(master.discountPercent),
+        discountAmount: r2(master.discountAmt),
+        adjustmentAmount: r2(master.adjustmentAmt),
+        subTotal: r2(master.priceAftrDiscount),
+        exchangedProductAmount: r2(master.returnAmt),
+        vatAmount: r2(master.vatAftrDiscount),
+        totalPayable: r2(master.totalPayableAmt),
+        cashAmount: sumByChannel(PAYMENT_CHANNEL_IDS.cash),
+        cardAmount: r2(
+          sumByChannel(PAYMENT_CHANNEL_IDS.card) +
+            sumByChannel(PAYMENT_CHANNEL_IDS.posMachine),
+        ),
+        mfsAmount: sumByChannel(PAYMENT_CHANNEL_IDS.mfs),
+        slipAmount: sumByChannel(PAYMENT_CHANNEL_IDS.slip),
+        voucherAmount: sumByChannel(PAYMENT_CHANNEL_IDS.voucher),
+        totalReceived: r2(master.totalPaid),
+        changeAmount: r2(master.changeAmt),
+        paymentMode: paymentNames.length ? paymentNames.join(" + ") : "\u2014",
+      };
+
+      const billItems: BillItem[] = details.map((detail) => ({
+        name: detail.shortName || detail.fullName,
+        barcode: detail.barcode,
+        vatPercent: detail.vatPercent,
+        qty: detail.qty,
+        unitPrice: detail.unitPrice,
+        total: detail.totalPrice,
+      }));
+
+      /* A reprint never carries the refund slip of an earlier sale. */
+      setSlipData(null);
+
+      setBillData({
+        sale,
+        items: billItems,
+        giftCopy: false,
+        giftOnly: gift,
+        cashierName: sale.invoiceBy,
+      });
+
+      setSaveNotice({
+        type: "success",
+        message: gift
+          ? "Gift bill sent to the printer."
+          : "Bill sent to the printer.",
+      });
+    } catch (error) {
+      console.error("Reprint invoice error:", error);
+      setSaveNotice({
+        type: "error",
+        message:
+          classifyApiError(error)?.message ??
+          "Unable to reprint the invoice.",
+      });
+    } finally {
+      setIsReprinting(false);
+    }
+  };
+
+  // ====================================================
+  // REF SLIP REPRINT (GET /api/RegularSales/reprint-slip/{counterNo})
+  // ====================================================
+
+  /* Pulls the refund credit slip of this counter's last sale and prints it
+     on its own — no bill page goes with it. */
+  const handleRefSlip = async () => {
+    if (isPrintingSlip) {
+      return;
+    }
+
+    if (!counterId) {
+      setSaveNotice({
+        type: "error",
+        message: "This session has no POS counter, so no slip can be reprinted.",
+      });
+      return;
+    }
+
+    setIsPrintingSlip(true);
+    setSaveNotice(null);
+
+    try {
+      const result = await getReprintSlip(counterId);
+
+      if (!result.success || !result.data) {
+        setSaveNotice({
+          type: "error",
+          message:
+            result.message ||
+            "No credit slip found on this counter to reprint.",
+        });
+        return;
+      }
+
+      const slip = result.data;
+      const slipDate = slip.createdAt ? new Date(slip.createdAt) : null;
+
+      /* Clear any pending bill so this print job carries the slip only. */
+      setBillData(null);
+
+      setSlipPrint({
+        creditSlipNo: slip.changeRefNo || "\u2014",
+        name: slip.customerName,
+        phone: slip.customerContact,
+        amount: r2(slip.changeAmt),
+        createdTime:
+          slipDate && !Number.isNaN(slipDate.getTime())
+            ? formatCreditSlipDate(slipDate)
+            : "",
+      });
+
+      setSaveNotice({
+        type: "success",
+        message: "Ref slip sent to the printer.",
+      });
+    } catch (error) {
+      console.error("Reprint slip error:", error);
+      setSaveNotice({
+        type: "error",
+        message:
+          classifyApiError(error)?.message ??
+          "Unable to reprint the credit slip.",
+      });
+    } finally {
+      setIsPrintingSlip(false);
+    }
+  };
+
   const handlePauseSale = async () => {
 
     if (products.length === 0) {
@@ -1743,6 +2015,7 @@ const handleAddProduct = async () => {
       unitPrice: item.salesPrice,
       disc: Number(item.discountPercent) || 0,
       vat: item.vatPercent,
+      vatCategoryId: item.vatCategoryId ?? 0,
       productDescription: "",
       qty: item.qty,
       spCode: "",
@@ -3046,13 +3319,25 @@ const handleAddProduct = async () => {
             p-2
           "
             >
-              <ActionButton icon={<Printer size={13} />} text="Ref Slip" />
+              <ActionButton
+                icon={<Printer size={13} />}
+                text={isPrintingSlip ? "Printing..." : "Ref Slip"}
+                onClick={handleRefSlip}
+                disabled={isPrintingSlip}
+              />
 
-              <ActionButton icon={<FileText size={13} />} text="Reprint" />
+              <ActionButton
+                icon={<FileText size={13} />}
+                text={isReprinting ? "Printing..." : "Reprint"}
+                onClick={() => handleReprint(false)}
+                disabled={isReprinting}
+              />
 
               <ActionButton
                 icon={<Gift size={13} />}
                 text="Gift Bill"
+                onClick={() => handleReprint(true)}
+                disabled={isReprinting}
               />
 
               <ActionButton
@@ -3223,7 +3508,8 @@ const handleAddProduct = async () => {
 
               <PaymentSummaryRow label="Total VAT" value={netTotalVat} strong />
 
-              {/* Refund Type & CS No */}
+              {/* Refund Type & CS No — shown always, usable once an exchange
+                  item is added to the sale. */}
               <div className="px-3 py-1.5">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -3232,6 +3518,7 @@ const handleAddProduct = async () => {
                     </label>
                     <select
                       value={refundType}
+                      disabled={!hasExchangeReturn}
                       onChange={(e) => {
                         const nextType = e.target.value;
                         setRefundType(nextType);
@@ -3241,7 +3528,7 @@ const handleAddProduct = async () => {
                           setChangeRefNo("");
                         }
                       }}
-                      className="h-8 w-full rounded-md border border-[#DDE5DF] bg-white px-2 text-sm outline-none focus:border-[#0E9351]"
+                      className="h-8 w-full rounded-md border border-[#DDE5DF] bg-white px-2 text-sm outline-none focus:border-[#0E9351] disabled:cursor-not-allowed disabled:bg-[#F3F4F2] disabled:text-gray-400"
                     >
                       <option value="Cash">Cash</option>
                       <option value="Slip">Slip</option>
@@ -3253,14 +3540,22 @@ const handleAddProduct = async () => {
                     </label>
                     <input
                       type="text"
-                      disabled={refundType !== "Slip"}
+                      disabled={!hasExchangeReturn || refundType !== "Slip"}
                       value={changeRefNo}
                       onChange={(e) => setChangeRefNo(e.target.value)}
                       className="h-8 w-full rounded-md border border-[#DDE5DF] bg-white px-2 text-sm outline-none focus:border-[#0E9351] disabled:cursor-not-allowed disabled:bg-[#F3F4F2] disabled:text-gray-400"
-                      placeholder={refundType === "Slip" ? "CS No" : "Select Slip first"}
+                      placeholder={
+                        !hasExchangeReturn
+                          ? "Add exchange first"
+                          : refundType === "Slip"
+                            ? "CS No"
+                            : "Select Slip first"
+                      }
                     />
                   </div>
                 </div>
+
+               
               </div>
 
               <PaymentSummaryRow
@@ -3549,15 +3844,29 @@ const handleAddProduct = async () => {
         <BillReceipt
           saleData={billData.sale}
           items={billData.items}
-          cashierName={user?.displayName || user?.username || "Cashier"}
+          cashierName={
+            billData.cashierName ??
+            (user?.displayName || user?.username || "Cashier")
+          }
           storeInfo={{ ...DEFAULT_STORE_INFO, logoUrl: "/logo-mini.png" }}
           giftCopy={billData.giftCopy}
+          giftOnly={billData.giftOnly}
           creditSlip={slipData}
           autoPrint
           onClose={() => {
             setBillData(null);
             setSlipData(null);
           }}
+        />
+      )}
+
+      {/* Ref Slip reprint: the slip is its own print job, with no bill. */}
+      {slipPrint && (
+        <CreditSlipPrintReceipt
+          slip={slipPrint}
+          storeInfo={{ ...DEFAULT_STORE_INFO, logoUrl: "/logo-mini.png" }}
+          autoPrint
+          onClose={() => setSlipPrint(null)}
         />
       )}
 

@@ -144,12 +144,14 @@ export default function SlipPaymentModal({
   // HANDLERS
   // ====================================================
 
-  /* Parent only needs the amount (and slip no) of each slip it counts. */
+  /* Parent only needs the amount, the slip no and the request id of each slip
+     it counts — the sale posts the request id as the payment's referenceId. */
   const toSummaries = (list: SlipLine[]): ChannelPaymentEntry[] =>
     list.map((entry) => ({
       amount: entry.amount,
       channelOptionId: 0,
       refNo: entry.referenceNo,
+      requestId: entry.requestId,
     }));
 
   /* Clicking a pending request appends its detail to the cart. */

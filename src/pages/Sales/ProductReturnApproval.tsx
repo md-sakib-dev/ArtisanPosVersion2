@@ -37,19 +37,15 @@ const formatBDT = (n: number) =>
     maximumFractionDigits: 2,
   })}`;
 
-const formatDateTime = (iso: string) => {
+const formatDate = (iso: string) => {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return `${d.toLocaleDateString("en-GB", {
+  return d.toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "short",
     year: "numeric",
-  })} ${d.toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  })}`;
+  });
 };
 
 const getErrMessage = (err: unknown, fallback: string): string => {
@@ -383,6 +379,7 @@ export default function ProductReturnApproval() {
                   <th className="px-5 py-3 font-semibold text-[#6B7280]">Contact Number</th>
                   <th className="px-5 py-3 text-right font-semibold text-[#6B7280]">Gross Value</th>
                   <th className="px-5 py-3 font-semibold text-[#6B7280]">Request At</th>
+                  <th className="px-5 py-3 font-semibold text-[#6B7280]">Request By</th>
                   <th className="px-5 py-3 text-right font-semibold text-[#6B7280]">Action</th>
                 </tr>
               </thead>
@@ -429,7 +426,10 @@ export default function ProductReturnApproval() {
                         {formatBDT(req.grossValue)}
                       </td>
                       <td className="px-5 py-3 text-[#6B7280] tabular-nums">
-                        {formatDateTime(req.createdAt)}
+                        {formatDate(req.createdAt)}
+                      </td>
+                      <td className="px-5 py-3 tabular-nums text-[#374151]">
+                        {req.createdBy || "—"}
                       </td>
                       <td className="px-5 py-3 text-right">
                         <button
@@ -494,7 +494,7 @@ export default function ProductReturnApproval() {
                   { label: "Request No", value: selectedMaster.returnRequestNo },
                   { label: "Request Type", value: selectedMaster.requestType },
                   { label: "Contact Number", value: selectedMaster.customerContactNumber },
-                  { label: "Request At", value: formatDateTime(selectedMaster.createdAt) },
+                  { label: "Request At", value: formatDate(selectedMaster.createdAt) },
                 ].map((f) => (
                   <div key={f.label}>
                     <label className="mb-1.5 block text-[13px] font-semibold text-[#374151]">

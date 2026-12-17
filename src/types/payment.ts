@@ -11,6 +11,8 @@ export interface ChannelPaymentEntry {
   amount: number;
   channelOptionId: number;
   refNo?: string;
+  /** Voucher / slip payments only: the redeem request id sent as referenceId. */
+  requestId?: number;
   /** Card payments only: the POS machine (channel 4) option that was used. */
   posMachineId?: number;
   /** Voucher / slip payments: the redeem type name (e.g. Reward, Wd Voucher). */

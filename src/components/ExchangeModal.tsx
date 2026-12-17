@@ -38,12 +38,14 @@ interface ExchangeModalProps {
   /**
    * Fired when Exchange is pressed with the amount to credit (product price
    * after discount), the VAT of the returned goods (which comes off the
-   * sale's VAT) and the loaded return's request number.
+   * sale's VAT), the loaded return's request number and its redeem
+   * reference number (blank when the return has none).
    */
   onExchange: (
     returnAmount: number,
     vatAmount: number,
     returnRequestNo: string,
+    redeemReferenceNo: string,
   ) => void;
   /** Fired when the loaded return is cancelled, to drop its credit. */
   onCancelExchange: () => void;
@@ -250,7 +252,13 @@ export default function ExchangeModal({
     try {
       const details = await getProductReturnDetails(row.returnId);
 
-      setLoadedReturn(details.master ?? row);
+      /* The master can omit the redeem reference the list row carries, so
+         keep the row's value as the fallback. */
+      setLoadedReturn({
+        ...(details.master ?? row),
+        redeemReferenceNo:
+          details.master?.redeemReferenceNo ?? row.redeemReferenceNo,
+      });
       setLines((details.details ?? []).map(toExchangeLine));
     } catch (err) {
       console.error("Load return details error:", err);
@@ -268,7 +276,12 @@ export default function ExchangeModal({
       return;
     }
 
-    onExchange(returnAmount, vatAmount, loadedReturn?.returnRequestNo ?? "");
+    onExchange(
+      returnAmount,
+      vatAmount,
+      loadedReturn?.returnRequestNo ?? "",
+      loadedReturn?.redeemReferenceNo ?? "",
+    );
     onClose();
   };
 

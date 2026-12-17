@@ -44,7 +44,7 @@ const mapColor = (row: Record<string, unknown>): ProductColor => ({
 export const getProductColorReport = async (): Promise<
   ProductColorReportResponse
 > => {
-  const response = await api.get<RawResponse>("ProductColorReports");
+  const response = await api.get<RawResponse>("reports/product-color");
   const body = response.data;
 
   let rows: Record<string, unknown>[] = [];

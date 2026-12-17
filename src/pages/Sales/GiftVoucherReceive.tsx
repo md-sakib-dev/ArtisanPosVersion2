@@ -89,11 +89,13 @@ function formatDate(iso: string): string {
 
 interface FieldProps {
   label: string;
+  required?: boolean;
   children: ReactNode;
 }
 
 function Field({
   label,
+  required = false,
   children,
 }: FieldProps) {
   return (
@@ -110,6 +112,10 @@ function Field({
         "
       >
         {label}
+
+        {required && (
+          <span className="text-[#C0392B]">*</span>
+        )}
       </label>
 
       {children}
@@ -328,7 +334,7 @@ function GiftVoucherReceive() {
     );
 
     setReceivedFrom(
-      challan.productInTypeName
+      challan.fromBranchName ?? ""
     );
 
     setSenderRemarks(
@@ -372,6 +378,15 @@ function GiftVoucherReceive() {
     if (rows.length === 0) {
       showToast(
         "No vouchers available to receive",
+        "error"
+      );
+
+      return;
+    }
+
+    if (!receiverRemarks.trim()) {
+      showToast(
+        "Receiver Remarks is required",
         "error"
       );
 
@@ -1111,7 +1126,7 @@ function GiftVoucherReceive() {
   {/* Receiver Remarks */}
 
   <div className="min-w-0 flex-1">
-    <Field label="Receiver Remarks">
+    <Field label="Receiver Remarks" required>
       <input
         type="text"
         value={receiverRemarks}
@@ -1356,6 +1371,36 @@ function GiftVoucherReceive() {
                               min-w-0
                             "
                           >
+                            
+                            <div
+                              className="
+                                font-mono
+                                text-xs
+                                font-semibold
+                                text-[#17231D]
+                              "
+                            >
+                              From
+                            </div>
+
+                            <div
+                              className="
+                                mt-1
+                                text-[10px]
+                                text-[#66736B]
+                              "
+                            >
+                              {
+                                challan.fromBranchName 
+                              }
+                            </div>
+                          </div>
+                          <div
+                            className="
+                              min-w-0
+                            "
+                          >
+                            
                             <div
                               className="
                                 font-mono
